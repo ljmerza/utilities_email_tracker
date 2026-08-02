@@ -1,0 +1,15 @@
+[project]
+name = "utilities-email-tracker"
+version = "0.0.0"
+description = "Dev/test environment for the Utilities Email Tracker Home Assistant integration"
+requires-python = ">=3.12"
+
+[dependency-groups]
+dev = [
+    "mail-parser==3.9.3",
+    "pypdf==6.14.2",
+    "pytest>=8.0",
+]
+
+[tool.uv]
+package = false

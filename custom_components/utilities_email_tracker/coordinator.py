@@ -44,6 +44,7 @@ from .const import (
     IMAP_TIMEOUT,
 )
 from .parsers import extract_bills
+from .pdf import extract_pdf_texts
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -156,6 +157,10 @@ class UtilitiesEmailTrackerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     body = "\n".join(mail.text_html)
                 elif hasattr(mail, "text_plain") and mail.text_plain and not body:
                     body = "\n".join(mail.text_plain)
+
+                attachment_text = extract_pdf_texts(getattr(mail, "attachments", None))
+                if attachment_text:
+                    body = f"{body}\n\n{attachment_text}".strip()
 
                 emails.append(
                     {
