@@ -12,8 +12,11 @@ as a sensor with detailed attributes.
 ## Features
 
 - IMAP polling over SSL with configurable server, port, folder, and scan interval
+- Extracts text from PDF bill attachments (capped at 3 PDFs / 5 MB / 10 pages
+  per email), so providers that only attach the bill as a PDF still parse
 - Pluggable per-provider parsers — current bundled parsers:
   - Duke Energy
+  - EWA Bahrain (Electricity and Water Authority — PDF bills)
   - PSNC Energy (Piedmont Natural Gas)
   - City of Raleigh Water
   - Truist Mortgage
@@ -64,6 +67,13 @@ Add Integration → Utilities Email Tracker**.
 > rather than using your account password, and confirm IMAP is enabled in
 > Gmail settings.
 
+## UI card
+
+Use the companion Lovelace card to display bills:
+[**utilities_email_tracker_card**](https://github.com/ljmerza/utilities_email_tracker_card)
+— shows provider, amount due, due date, billing period, masked account number,
+and an overdue badge, with per-provider filtering.
+
 ## Sensor
 
 The integration creates one sensor per configured account:
@@ -85,6 +95,10 @@ parser is a pure function that takes a single email dict and returns either:
 - a `list[dict]` of bills, or
 - `None` if the email isn't relevant.
 
+The email dict's `body` contains the HTML or plain-text body, with text
+extracted from any PDF attachments appended after it — parsers need no
+attachment awareness.
+
 To add a parser:
 
 1. Create `parsers/<provider>.py` exporting a `parse_<provider>(email)` function.
@@ -102,6 +116,8 @@ already swallows parser exceptions.
   the configured `Folder`.
 - **Auth errors:** verify IMAP is enabled and you're using an app password
   where required (Gmail, Outlook with 2FA, etc.).
+- **PDF bill not parsed:** password-protected or malformed PDF attachments are
+  skipped; enable debug logging to see why an attachment was ignored.
 - **Debug logs:** add the following to `configuration.yaml` and restart:
   ```yaml
   logger:
@@ -116,6 +132,13 @@ Issues and pull requests welcome at
 <https://github.com/ljmerza/utilities_email_tracker>. New parsers and bug
 reports for existing ones are particularly appreciated — include a redacted
 sample of the email subject/body so the regex can be exercised.
+
+To run the tests locally (requires [uv](https://docs.astral.sh/uv/)):
+
+```bash
+uv sync --group dev
+uv run pytest tests/
+```
 
 ## License
 

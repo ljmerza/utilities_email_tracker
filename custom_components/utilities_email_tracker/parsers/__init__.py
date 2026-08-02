@@ -5,6 +5,7 @@ import logging
 from typing import Any
 
 from .duke_energy import parse_duke_energy
+from .ewa_bahrain import parse_ewa_bahrain
 from .psnc_energy import parse_psnc_energy
 from .raleigh_water import parse_raleigh_water
 from .truist_mortgage import parse_truist_mortgage
@@ -13,6 +14,7 @@ _LOGGER = logging.getLogger(__name__)
 
 PARSERS = [
     ("duke_energy", parse_duke_energy),
+    ("ewa_bahrain", parse_ewa_bahrain),
     ("psnc_energy", parse_psnc_energy),
     ("raleigh_water", parse_raleigh_water),
     ("truist_mortgage", parse_truist_mortgage),
