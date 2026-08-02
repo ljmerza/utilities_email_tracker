@@ -1,6 +1,6 @@
 # Utilities Email Tracker
 
-[![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/)
+[![HACS Default](https://img.shields.io/badge/HACS-Default-41BDF5.svg)](https://hacs.xyz/)
 [![Validate](https://github.com/ljmerza/utilities_email_tracker/actions/workflows/validate.yml/badge.svg)](https://github.com/ljmerza/utilities_email_tracker/actions/workflows/validate.yml)
 [![Release](https://github.com/ljmerza/utilities_email_tracker/actions/workflows/release.yml/badge.svg)](https://github.com/ljmerza/utilities_email_tracker/actions/workflows/release.yml)
 [![GitHub release](https://img.shields.io/github/v/release/ljmerza/utilities_email_tracker)](https://github.com/ljmerza/utilities_email_tracker/releases)
@@ -27,19 +27,11 @@ as a sensor with detailed attributes.
 
 ## Installation
 
-### HACS (recommended once published)
+### HACS (recommended)
 
 1. Open HACS in Home Assistant.
 2. Search for **Utilities Email Tracker** under Integrations and install.
 3. Restart Home Assistant.
-
-### HACS as a custom repository (until merged into the default list)
-
-1. In HACS, open the menu and choose **Custom repositories**.
-2. Add `https://github.com/ljmerza/utilities_email_tracker` with category
-   **Integration**.
-3. Install **Utilities Email Tracker** from the integrations list and restart
-   Home Assistant.
 
 ### Manual
 
