@@ -1,9 +1,17 @@
 # Utilities Email Tracker
 
-[![HACS Default](https://img.shields.io/badge/HACS-Default-41BDF5.svg)](https://hacs.xyz/)
-[![Validate](https://github.com/ljmerza/utilities_email_tracker/actions/workflows/validate.yml/badge.svg)](https://github.com/ljmerza/utilities_email_tracker/actions/workflows/validate.yml)
-[![Release](https://github.com/ljmerza/utilities_email_tracker/actions/workflows/release.yml/badge.svg)](https://github.com/ljmerza/utilities_email_tracker/actions/workflows/release.yml)
-[![GitHub release](https://img.shields.io/github/v/release/ljmerza/utilities_email_tracker)](https://github.com/ljmerza/utilities_email_tracker/releases)
+<p align="center">
+<img src="https://img.shields.io/github/stars/ljmerza/utilities_email_tracker?style=for-the-badge&label=Stars&color=orange" alt="Stars">
+<a href="https://github.com/ljmerza/utilities_email_tracker/releases"><img src="https://img.shields.io/github/downloads/ljmerza/utilities_email_tracker/total?style=for-the-badge&label=Downloads&color=blue" alt="Downloads"></a>
+<a href="https://github.com/ljmerza/utilities_email_tracker/releases/latest"><img src="https://img.shields.io/github/v/release/ljmerza/utilities_email_tracker?style=for-the-badge&color=purple" alt="Version"></a>
+<a href="https://github.com/ljmerza/utilities_email_tracker/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/ljmerza/utilities_email_tracker/release.yml?style=for-the-badge&label=Build" alt="Build"></a>
+<a href="https://github.com/ljmerza/utilities_email_tracker/blob/main/LICENSE"><img src="https://img.shields.io/github/license/ljmerza/utilities_email_tracker?style=for-the-badge&label=License&color=green" alt="License"></a>
+<a href="https://github.com/hacs/integration"><img src="https://img.shields.io/badge/HACS-Default-41BDF5?style=for-the-badge" alt="HACS Default"></a>
+</p>
+
+<p align="center">
+<a href="https://www.buymeacoffee.com/JMISm06AD"><img src="https://img.shields.io/badge/Buy%20Me%20A%20Coffee-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black" alt="Buy Me A Coffee"></a>
+</p>
 
 A Home Assistant custom integration that polls an IMAP mailbox for utility-bill
 emails, parses them with provider-specific extractors, and exposes the results
@@ -135,9 +143,3 @@ uv run pytest tests/
 ## License
 
 [MIT](LICENSE)
-
----
-
-Enjoy my work? Help me out for a couple of :beers: or a :coffee:!
-
-<a href="https://www.buymeacoffee.com/JMISm06AD"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" height="41" width="174"></a>
