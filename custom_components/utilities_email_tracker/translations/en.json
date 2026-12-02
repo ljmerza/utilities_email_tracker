@@ -65,13 +65,11 @@
         "data": {
           "days_old": "Days to scan (how far back to check emails)",
           "folder": "Email folder to monitor",
-          "scan_interval": "Scan interval (minutes)",
           "max_messages": "Maximum messages to keep"
         },
         "data_description": {
           "days_old": "How many days of mail to look through for bills.",
           "folder": "The IMAP folder or label the bill emails land in.",
-          "scan_interval": "How often to check the mailbox, 5 to 1440 minutes.",
           "max_messages": "Most bills kept in the sensor, newest first."
         }
       }
@@ -89,13 +87,13 @@
       "message": "The mail server rejected the login for {email}."
     },
     "cannot_connect": {
-      "message": "Could not reach the mail server: {error}"
+      "message": "Could not reach the mail server."
     },
     "folder_not_found": {
       "message": "The mail folder {folder} could not be opened."
     },
     "update_failed": {
-      "message": "Unable to refresh utility bills: {error}"
+      "message": "Unable to refresh utility bills."
     }
   },
   "issues": {

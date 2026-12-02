@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
 import logging
+import re
 from typing import Any
 
 from imapclient import IMAPClient
@@ -29,7 +30,6 @@ from .const import (
     CONF_IMAP_SERVER,
     CONF_MAX_MESSAGES,
     CONF_PASSWORD,
-    CONF_SCAN_INTERVAL,
     CONF_USE_SSL,
     DEFAULT_DAYS_OLD,
     DEFAULT_FOLDER,
@@ -54,9 +54,27 @@ _LOGGER = logging.getLogger(__name__)
 type UtilitiesEmailTrackerConfigEntry = ConfigEntry[UtilitiesEmailTrackerCoordinator]
 
 
+# RFC 5530 response codes that mean "try again later", not "wrong password".
+_TRANSIENT_LOGIN_CODES = frozenset({"UNAVAILABLE", "SERVERBUG", "INUSE", "LIMIT"})
+_RESPONSE_CODE_RE = re.compile(r"\[([A-Z][A-Z0-9-]*)")
+
+
 def folder_issue_id(entry_id: str) -> str:
     """Return the repair issue id for a config entry's missing folder."""
     return f"folder_not_found_{entry_id}"
+
+
+def is_rejected_login(err: LoginError) -> bool:
+    """Return True when the server actually rejected the credentials.
+
+    imapclient turns every error during LOGIN into a LoginError, including a
+    dropped connection and temporary server-side failures like Gmail's
+    [UNAVAILABLE]. Those should be retried, not sent to reauth.
+    """
+    if isinstance(err.__context__, IMAPClientAbortError):
+        return False
+    match = _RESPONSE_CODE_RE.search(str(err))
+    return match is None or match.group(1) not in _TRANSIENT_LOGIN_CODES
 
 
 class FolderNotFoundError(Exception):
@@ -77,15 +95,12 @@ class UtilitiesEmailTrackerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.options = config_entry.options
         self.entry_id = config_entry.entry_id
 
-        scan_interval = self.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
-        update_interval = timedelta(minutes=scan_interval)
-
         super().__init__(
             hass,
             _LOGGER,
             config_entry=config_entry,
             name=f"{DOMAIN}_{self.config.get(CONF_EMAIL)}",
-            update_interval=update_interval,
+            update_interval=timedelta(minutes=DEFAULT_SCAN_INTERVAL),
         )
 
     async def _async_update_data(self) -> dict[str, Any]:
@@ -95,6 +110,12 @@ class UtilitiesEmailTrackerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         try:
             emails = await self.hass.async_add_executor_job(self._fetch_emails)
         except LoginError as err:
+            if not is_rejected_login(err):
+                _LOGGER.debug("IMAP login for %s failed temporarily: %s", email, err)
+                raise UpdateFailed(
+                    translation_domain=DOMAIN,
+                    translation_key="cannot_connect",
+                ) from err
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN,
                 translation_key="invalid_auth",
@@ -116,16 +137,16 @@ class UtilitiesEmailTrackerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 translation_placeholders={"folder": folder},
             ) from err
         except (IMAPClientError, OSError) as err:
+            _LOGGER.debug("IMAP error for %s: %s", email, err)
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="cannot_connect",
-                translation_placeholders={"error": str(err)},
             ) from err
         except Exception as err:
+            _LOGGER.debug("Unexpected error polling %s", email, exc_info=True)
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="update_failed",
-                translation_placeholders={"error": str(err)},
             ) from err
 
         ir.async_delete_issue(self.hass, DOMAIN, folder_issue_id(self.entry_id))

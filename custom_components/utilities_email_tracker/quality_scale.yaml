@@ -6,9 +6,10 @@ rules:
   appropriate-polling:
     status: done
     comment: >
-      Polls every 30 minutes by default, which is plenty for bill emails.
-      The interval is an option (not part of the config flow) because existing
-      installs already rely on it.
+      Polls every 30 minutes, which is plenty for bill emails. The interval
+      used to be an option. Config entry 1.2 drops it and the migration removes
+      the stored value. To poll on your own schedule, turn off polling in the
+      entry's system options and call homeassistant.update_entity.
   brands: done
   common-modules: done
   config-flow-test-coverage: done
@@ -16,9 +17,12 @@ rules:
   dependency-transparency:
     status: done
     comment: >
-      imapclient 4.3.0 and mail-parser 4.13.0 are built and published to PyPI
-      by GitHub Actions from tagged releases, pypdf 6.14.2 by GitHub Actions
-      with PyPI attestations. All three are open source (BSD / Apache 2.0).
+      All three are open source (BSD / Apache 2.0) and published to PyPI
+      from GitHub Actions. imapclient's release.yml builds and uploads on a
+      published GitHub release, mail-parser's main.yml on a version tag push,
+      and pypdf uploads with PyPI attestations. Checked against the upstream
+      workflows in 2026-12; PyPI's file pages for the exact versions couldn't
+      be loaded to confirm per-file provenance.
   docs-actions:
     status: exempt
     comment: The integration doesn't register any service actions.
@@ -54,7 +58,12 @@ rules:
   integration-owner: done
   log-when-unavailable: done
   parallel-updates: done
-  reauthentication-flow: done
+  reauthentication-flow:
+    status: done
+    comment: >
+      A rejected login starts reauth. A login that fails because the
+      connection dropped or the server answered [UNAVAILABLE], [SERVERBUG],
+      [INUSE] or [LIMIT] is retried on the next poll instead.
   test-coverage: done
 
   # Gold
@@ -103,7 +112,8 @@ rules:
     status: done
     comment: >
       A configured folder that can't be opened raises a repair issue pointing
-      at the options. Bad passwords go through the reauth flow instead.
+      at the options. It's removed on the next good poll, on unload and when
+      the entry is deleted. Bad passwords go through the reauth flow instead.
   stale-devices:
     status: exempt
     comment: >

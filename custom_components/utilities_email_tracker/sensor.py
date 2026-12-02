@@ -5,7 +5,7 @@ from typing import Any
 
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -56,6 +56,7 @@ class UtilitiesEmailTrackerSensor(CoordinatorEntity[UtilitiesEmailTrackerCoordin
         # "<email> Utility bills" friendly name under has_entity_name.
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, entry.entry_id)},
+            entry_type=DeviceEntryType.SERVICE,
             name=email,
             manufacturer="Utilities Email Tracker",
             model="Email Bill Monitor",
@@ -84,8 +85,3 @@ class UtilitiesEmailTrackerSensor(CoordinatorEntity[UtilitiesEmailTrackerCoordin
             ATTR_COUNT: self.coordinator.data.get(ATTR_COUNT, 0),
             ATTR_LAST_UPDATE: self.coordinator.data.get(ATTR_LAST_UPDATE),
         }
-
-    @property
-    def available(self) -> bool:
-        """Return True if last update succeeded."""
-        return self.coordinator.last_update_success

@@ -19,7 +19,6 @@ from custom_components.utilities_email_tracker.const import (
     CONF_IMAP_SERVER,
     CONF_MAX_MESSAGES,
     CONF_PASSWORD,
-    CONF_SCAN_INTERVAL,
     CONF_USE_SSL,
     DOMAIN,
 )
@@ -56,6 +55,7 @@ async def test_user_flow_creates_entry(
     assert result["title"] == "Bills@Example.com"
     assert result["data"] == {**USER_INPUT, CONF_EMAIL_FOLDER: "INBOX"}
     assert result["result"].unique_id == "bills@example.com"
+    assert result["result"].minor_version == 2
     # Once to validate, once when the new entry sets up.
     assert mock_imap.login.call_count == 2
     mock_imap.login.assert_called_with("Bills@Example.com", "app-password")
@@ -66,6 +66,7 @@ async def test_user_flow_creates_entry(
     ("side_effect", "error"),
     [
         (LoginError("[AUTHENTICATIONFAILED] Invalid credentials"), "invalid_auth"),
+        (LoginError("[UNAVAILABLE] Temporary authentication failure"), "cannot_connect"),
         (IMAPClientError("server said no"), "cannot_connect"),
         (OSError("connection refused"), "cannot_connect"),
         (RuntimeError("boom"), "unknown"),
@@ -216,14 +217,12 @@ async def test_options_flow(
     assert schema_defaults == {
         CONF_DAYS_OLD: 30,
         CONF_EMAIL_FOLDER: "INBOX",
-        CONF_SCAN_INTERVAL: 30,
         CONF_MAX_MESSAGES: 100,
     }
 
     new_options = {
         CONF_DAYS_OLD: 60,
         CONF_EMAIL_FOLDER: "Bills",
-        CONF_SCAN_INTERVAL: 60,
         CONF_MAX_MESSAGES: 50,
     }
     result = await hass.config_entries.options.async_configure(

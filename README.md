@@ -63,13 +63,22 @@ Add Integration → Utilities Email Tracker**.
 | Scan interval    | `30` minutes     | How often the coordinator polls.                                   |
 | Max messages     | `100`            | Upper bound per poll to avoid expensive scans.                     |
 
+The setup form asks for Email, Password, IMAP server, IMAP port, Use SSL and
+Days old. Folder, Days old and Max messages are options you change later (see
+below). Max messages caps how many bills the sensor keeps, newest first. Every
+message in the `Days old` window is still downloaded and parsed.
+
+Scan interval isn't a setting anymore. The integration polls every 30
+minutes, and updating drops any interval you set before. See
+[How data updates](#how-data-updates) to poll on your own schedule.
+
 > **Gmail tip:** create an [app password](https://support.google.com/accounts/answer/185833)
 > rather than using your account password, and confirm IMAP is enabled in
 > Gmail settings.
 
 ### Changing settings later
 
-- **Options** (Days old, Folder, Scan interval, Max messages): open the
+- **Options** (Days old, Folder, Max messages): open the
   integration and click **Configure**. Saving reloads the integration.
 - **Server settings** (IMAP server, port, SSL): click the three dots on the
   integration entry and pick **Reconfigure**. The connection is tested before
@@ -99,16 +108,20 @@ The integration creates one sensor per configured account:
 
 ## How data updates
 
-Every scan interval (30 minutes by default) the integration logs in over IMAP,
-opens the configured folder read-only, searches for messages from the last
-`Days old` days, downloads them and runs every parser over each one. The whole
-lookback window is re-read on each poll, so a bill stays on the sensor until
-its email ages out of the window. Nothing is ever marked read, moved or
-deleted.
+Every 30 minutes the integration logs in over IMAP, opens the configured
+folder read-only, searches for messages from the last `Days old` days,
+downloads them and runs every parser over each one. The whole lookback window
+is re-read on each poll, so a bill stays on the sensor until its email ages
+out of the window. Nothing is ever marked read, moved or deleted.
 
-To refresh sooner, call `homeassistant.update_entity` on the sensor. If the
-server can't be reached the sensor goes unavailable and comes back on the next
-successful poll, with one log line each way.
+To refresh sooner, call `homeassistant.update_entity` on the sensor. To poll
+on your own schedule instead, open the entry's three-dot menu, pick **System
+options**, turn off **Enable polling for updates**, and call
+`homeassistant.update_entity` from an automation with whatever time pattern
+you want.
+
+If the server can't be reached the sensor goes unavailable and comes back on
+the next successful poll, with one log line each way.
 
 ## Use cases
 

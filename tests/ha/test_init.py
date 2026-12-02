@@ -1,6 +1,7 @@
 """Tests for setup, polling, errors and repairs of Utilities Email Tracker."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from typing import Any
@@ -21,8 +22,10 @@ from homeassistant.helpers import (
 )
 
 from custom_components.utilities_email_tracker.const import (
+    CONF_DAYS_OLD,
     CONF_EMAIL_FOLDER,
     CONF_MAX_MESSAGES,
+    CONF_SCAN_INTERVAL,
     DOMAIN,
 )
 from custom_components.utilities_email_tracker.coordinator import (
@@ -30,6 +33,7 @@ from custom_components.utilities_email_tracker.coordinator import (
     _format_date,
     _min_iso_date,
     _parse_from,
+    is_rejected_login,
 )
 
 from ..pdf_fixtures import make_pdf_bytes
@@ -137,6 +141,7 @@ async def test_setup_and_unload(
     assert device is not None
     assert device.name == "Bills@Example.com"
     assert device.identifiers == {(DOMAIN, mock_config_entry.entry_id)}
+    assert device.entry_type is dr.DeviceEntryType.SERVICE
     assert entity.device_id == device.id
 
     assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
@@ -309,13 +314,33 @@ async def test_empty_mailbox(
     mock_imap.fetch.assert_not_called()
 
 
+def login_error_from_abort() -> LoginError:
+    """Build the LoginError imapclient raises when the socket drops mid-LOGIN."""
+    try:
+        try:
+            raise IMAPClientAbortError("command: LOGIN => socket error: EOF")
+        except IMAPClientAbortError as err:
+            raise LoginError(str(err))  # what imapclient's login() does
+    except LoginError as err:
+        return err
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "b'[AUTHENTICATIONFAILED] Invalid credentials (Failure)'",
+        "b'[ALERT] Application-specific password required'",
+        "b'LOGIN failed.'",
+    ],
+)
 async def test_auth_failure_starts_reauth(
     hass: HomeAssistant,
     mock_imap: MagicMock,
     mock_config_entry: MockConfigEntry,
+    message: str,
 ) -> None:
     """A rejected login at setup puts the entry in reauth."""
-    mock_imap.login.side_effect = LoginError("[AUTHENTICATIONFAILED]")
+    mock_imap.login.side_effect = LoginError(message)
     await setup_entry(hass, mock_config_entry)
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
@@ -323,6 +348,67 @@ async def test_auth_failure_starts_reauth(
     assert len(flows) == 1
     assert flows[0]["context"]["source"] == SOURCE_REAUTH
     assert flows[0]["context"]["entry_id"] == mock_config_entry.entry_id
+
+
+@pytest.mark.parametrize(
+    "make_error",
+    [
+        lambda: LoginError("b'[UNAVAILABLE] Temporary authentication failure'"),
+        lambda: LoginError("b'[SERVERBUG] Internal error occurred'"),
+        login_error_from_abort,
+    ],
+    ids=["unavailable", "serverbug", "aborted"],
+)
+async def test_temporary_login_failure_retries_setup(
+    hass: HomeAssistant,
+    mock_imap: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    make_error: Callable[[], LoginError],
+) -> None:
+    """A login that fails on the server's side retries instead of reauth."""
+    mock_imap.login.side_effect = make_error()
+    await setup_entry(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert hass.config_entries.flow.async_progress() == []
+
+
+async def test_temporary_login_failure_keeps_polling(
+    hass: HomeAssistant,
+    mock_imap: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A temporary login failure after setup marks the sensor unavailable only."""
+    serve(mock_imap, {1: {b"RFC822": make_message(DUKE_BODY)}})
+    await setup_entry(hass, mock_config_entry)
+    coordinator = mock_config_entry.runtime_data
+
+    mock_imap.login.side_effect = LoginError("b'[UNAVAILABLE] Try again later'")
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+    assert hass.config_entries.flow.async_progress() == []
+    assert str(coordinator.last_exception) == "Could not reach the mail server"
+
+    mock_imap.login.side_effect = None
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    assert state.state == "1"
+
+
+def test_is_rejected_login() -> None:
+    assert is_rejected_login(LoginError("b'[AUTHENTICATIONFAILED] nope'"))
+    assert is_rejected_login(LoginError("b'[AUTHORIZATIONFAILED] nope'"))
+    assert is_rejected_login(LoginError("b'Invalid login'"))
+    assert not is_rejected_login(LoginError("b'[UNAVAILABLE] later'"))
+    assert not is_rejected_login(LoginError("b'[INUSE] later'"))
+    assert not is_rejected_login(LoginError("b'[LIMIT] too many'"))
+    assert not is_rejected_login(login_error_from_abort())
 
 
 @pytest.mark.parametrize(
@@ -415,6 +501,56 @@ async def test_missing_folder_raises_and_clears_repair(
     assert state is not None
     assert state.state == "1"
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_unload_deletes_repair(
+    hass: HomeAssistant,
+    mock_imap: MagicMock,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Unloading or disabling the entry doesn't leave its repair behind."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="bills@example.com",
+        data={"email": "Bills@Example.com", "password": "app-password"},
+        options={CONF_EMAIL_FOLDER: "Bills"},
+        minor_version=2,
+    )
+    await setup_entry(hass, entry)
+    assert entry.state is ConfigEntryState.LOADED
+
+    mock_imap.select_folder.side_effect = IMAPClientError("[NONEXISTENT]")
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    issue_id = FOLDER_ISSUE.format(entry.entry_id)
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.NOT_LOADED
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_migrate_drops_scan_interval(
+    hass: HomeAssistant,
+    mock_imap: MagicMock,
+) -> None:
+    """Entries from before 1.2 lose the scan_interval option and keep the rest."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="bills@example.com",
+        data={"email": "Bills@Example.com", "password": "app-password"},
+        options={CONF_SCAN_INTERVAL: 5, CONF_DAYS_OLD: 60, CONF_MAX_MESSAGES: 20},
+        version=1,
+        minor_version=1,
+    )
+    await setup_entry(hass, entry)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.version == 1
+    assert entry.minor_version == 2
+    assert entry.options == {CONF_DAYS_OLD: 60, CONF_MAX_MESSAGES: 20}
+    assert entry.runtime_data.update_interval == timedelta(minutes=30)
 
 
 async def test_remove_entry_deletes_repair(
