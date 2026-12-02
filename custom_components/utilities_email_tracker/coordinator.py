@@ -1,7 +1,7 @@
 """Data update coordinator for Utilities Email Tracker."""
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 import logging
 from typing import Any
 
@@ -262,6 +262,10 @@ def _format_date(raw_date: Any) -> str | None:
         return None
 
     if isinstance(raw_date, datetime):
+        if raw_date.tzinfo is not None:
+            # mail-parser 4 returns aware UTC datetimes; keep the naive UTC
+            # string that mail-parser 3 produced so `received` doesn't change.
+            raw_date = raw_date.astimezone(timezone.utc).replace(tzinfo=None)
         return raw_date.isoformat()
 
     try:
