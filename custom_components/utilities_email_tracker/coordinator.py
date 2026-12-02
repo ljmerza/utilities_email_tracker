@@ -6,10 +6,13 @@ import logging
 from typing import Any
 
 from imapclient import IMAPClient
-from imapclient.exceptions import IMAPClientError
+from imapclient.exceptions import IMAPClientAbortError, IMAPClientError, LoginError
 from mailparser import parse_from_bytes
 
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from email.utils import parseaddr
@@ -48,48 +51,98 @@ from .pdf import extract_pdf_texts
 
 _LOGGER = logging.getLogger(__name__)
 
+type UtilitiesEmailTrackerConfigEntry = ConfigEntry[UtilitiesEmailTrackerCoordinator]
+
+
+def folder_issue_id(entry_id: str) -> str:
+    """Return the repair issue id for a config entry's missing folder."""
+    return f"folder_not_found_{entry_id}"
+
+
+class FolderNotFoundError(Exception):
+    """The configured mail folder could not be selected."""
+
 
 class UtilitiesEmailTrackerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Coordinator responsible for polling email inbox for utility bills."""
 
+    config_entry: UtilitiesEmailTrackerConfigEntry
+
     def __init__(
         self,
         hass: HomeAssistant,
-        entry_id: str,
-        config: dict[str, Any],
-        options: dict[str, Any],
+        config_entry: UtilitiesEmailTrackerConfigEntry,
     ) -> None:
-        self.hass = hass
-        self.config = config
-        self.options = options
-        self.entry_id = entry_id
+        self.config = config_entry.data
+        self.options = config_entry.options
+        self.entry_id = config_entry.entry_id
 
-        scan_interval = options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
+        scan_interval = self.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
         update_interval = timedelta(minutes=scan_interval)
 
         super().__init__(
             hass,
             _LOGGER,
-            name=f"{DOMAIN}_{config.get(CONF_EMAIL)}",
+            config_entry=config_entry,
+            name=f"{DOMAIN}_{self.config.get(CONF_EMAIL)}",
             update_interval=update_interval,
         )
 
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch the latest bills from the mailbox."""
+        email = str(self.config.get(CONF_EMAIL))
+        folder = str(self.options.get(CONF_EMAIL_FOLDER, DEFAULT_FOLDER))
         try:
             emails = await self.hass.async_add_executor_job(self._fetch_emails)
-            bills = extract_bills(emails)
-            limited_bills = self._limit_bills(bills)
-            summary = self._build_summary(limited_bills)
+        except LoginError as err:
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN,
+                translation_key="invalid_auth",
+                translation_placeholders={"email": email},
+            ) from err
+        except FolderNotFoundError as err:
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                folder_issue_id(self.entry_id),
+                is_fixable=False,
+                severity=ir.IssueSeverity.ERROR,
+                translation_key="folder_not_found",
+                translation_placeholders={"email": email, "folder": folder},
+            )
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="folder_not_found",
+                translation_placeholders={"folder": folder},
+            ) from err
+        except (IMAPClientError, OSError) as err:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="cannot_connect",
+                translation_placeholders={"error": str(err)},
+            ) from err
+        except Exception as err:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="update_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err
 
-            return {
-                ATTR_BILLS: limited_bills,
-                ATTR_SUMMARY: summary,
-                ATTR_COUNT: len(limited_bills),
-                ATTR_LAST_UPDATE: datetime.utcnow().isoformat(),
-            }
-        except Exception as err:  # pragma: no cover - defensive
-            raise UpdateFailed(f"Unable to refresh utility bills: {err}") from err
+        ir.async_delete_issue(self.hass, DOMAIN, folder_issue_id(self.entry_id))
+
+        bills = extract_bills(emails)
+        limited_bills = self._limit_bills(bills)
+        summary = self._build_summary(limited_bills)
+
+        return {
+            ATTR_BILLS: limited_bills,
+            ATTR_SUMMARY: summary,
+            ATTR_COUNT: len(limited_bills),
+            # Naive UTC, the format this attribute has always had.
+            ATTR_LAST_UPDATE: datetime.now(timezone.utc)
+            .replace(tzinfo=None)
+            .isoformat(),
+        }
 
     def _fetch_emails(self) -> list[dict[str, Any]]:
         """Fetch raw email payloads from the IMAP server."""
@@ -124,7 +177,12 @@ class UtilitiesEmailTrackerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         try:
             server.login(username, password)
-            server.select_folder(folder, readonly=True)
+            try:
+                server.select_folder(folder, readonly=True)
+            except IMAPClientAbortError:
+                raise
+            except IMAPClientError as err:
+                raise FolderNotFoundError(folder) from err
             message_ids = server.search(search_flag)
 
             _LOGGER.debug(
@@ -175,8 +233,6 @@ class UtilitiesEmailTrackerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
 
             return emails
-        except IMAPClientError as err:
-            raise UpdateFailed(f"IMAP error: {err}") from err
         finally:
             try:
                 server.logout()
@@ -262,11 +318,12 @@ def _format_date(raw_date: Any) -> str | None:
         return None
 
     if isinstance(raw_date, datetime):
-        if raw_date.tzinfo is not None:
+        value: datetime = raw_date
+        if value.tzinfo is not None:
             # mail-parser 4 returns aware UTC datetimes; keep the naive UTC
             # string that mail-parser 3 produced so `received` doesn't change.
-            raw_date = raw_date.astimezone(timezone.utc).replace(tzinfo=None)
-        return raw_date.isoformat()
+            value = value.astimezone(timezone.utc).replace(tzinfo=None)
+        return value.isoformat()
 
     try:
         parsed = datetime.fromisoformat(str(raw_date))
