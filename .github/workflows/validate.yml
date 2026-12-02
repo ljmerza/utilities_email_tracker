@@ -33,4 +33,4 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ljmerza/misc-actions/actions/python-test@v2.1.0
         with:
-          python-version: "3.13"
+          python-version: "3.14"
