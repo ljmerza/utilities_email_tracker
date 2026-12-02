@@ -20,3 +20,14 @@ package = false
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+
+[tool.mypy]
+python_version = "3.14"
+strict = true
+files = ["custom_components/utilities_email_tracker"]
+explicit_package_bases = true
+
+# Neither ships a py.typed marker (see quality_scale.yaml, strict-typing).
+[[tool.mypy.overrides]]
+module = ["imapclient", "imapclient.*", "mailparser", "mailparser.*"]
+ignore_missing_imports = true
