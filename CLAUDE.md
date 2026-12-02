@@ -81,6 +81,15 @@ electricity + water). Convention, modeled by `parsers/ewa_bahrain.py`:
 
 - `uv sync --group dev && uv run pytest tests/` (deps in `pyproject.toml`
   dev group + `uv.lock`; the project is `package = false`).
+- The dev group installs Home Assistant through
+  `pytest-homeassistant-custom-component`, so `tests/ha/` (config flow, setup,
+  diagnostics) runs against the real package. The conftest stub above only
+  kicks in when Home Assistant isn't installed, and `tests/ha/` is skipped then.
+- `uv run mypy` checks the integration with `--strict` (config in
+  `pyproject.toml`); CI runs it too.
+- Rule-by-rule quality scale status lives in
+  `custom_components/utilities_email_tracker/quality_scale.yaml`. Keep it
+  honest when adding features.
 - Fixture PDFs are generated at test time (`tests/pdf_fixtures.py`) — never
   commit binary PDFs or real customer data (bills contain names/addresses;
   redact everything).
