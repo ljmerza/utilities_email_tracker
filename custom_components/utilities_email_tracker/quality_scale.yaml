@@ -1,0 +1,133 @@
+rules:
+  # Bronze
+  action-setup:
+    status: exempt
+    comment: The integration doesn't register any service actions.
+  appropriate-polling:
+    status: done
+    comment: >
+      Polls every 30 minutes by default, which is plenty for bill emails.
+      The interval is an option (not part of the config flow) because existing
+      installs already rely on it.
+  brands: done
+  common-modules: done
+  config-flow-test-coverage: done
+  config-flow: done
+  dependency-transparency:
+    status: done
+    comment: >
+      imapclient 4.3.0 and mail-parser 4.13.0 are built and published to PyPI
+      by GitHub Actions from tagged releases, pypdf 6.14.2 by GitHub Actions
+      with PyPI attestations. All three are open source (BSD / Apache 2.0).
+  docs-actions:
+    status: exempt
+    comment: The integration doesn't register any service actions.
+  docs-conditions:
+    status: exempt
+    comment: The integration doesn't provide any conditions.
+  docs-high-level-description: done
+  docs-installation-instructions: done
+  docs-removal-instructions: done
+  docs-triggers:
+    status: exempt
+    comment: The integration doesn't provide any triggers.
+  entity-event-setup:
+    status: exempt
+    comment: >
+      The only entity is a coordinator entity. It doesn't subscribe to any
+      events of its own.
+  entity-unique-id: done
+  has-entity-name: done
+  runtime-data: done
+  test-before-configure: done
+  test-before-setup: done
+  unique-config-entry: done
+
+  # Silver
+  action-exceptions:
+    status: exempt
+    comment: The integration doesn't register any service actions.
+  config-entry-unloading: done
+  docs-configuration-parameters: done
+  docs-installation-parameters: done
+  entity-unavailable: done
+  integration-owner: done
+  log-when-unavailable: done
+  parallel-updates: done
+  reauthentication-flow: done
+  test-coverage: done
+
+  # Gold
+  devices: done
+  diagnostics: done
+  discovery:
+    status: exempt
+    comment: >
+      A mailbox has no presence on the local network to discover. The user
+      has to supply the address and its credentials.
+  discovery-update-info:
+    status: exempt
+    comment: The integration doesn't use discovery.
+  docs-data-update: done
+  docs-examples: done
+  docs-known-limitations: done
+  docs-supported-devices:
+    status: done
+    comment: >
+      There are no physical devices. The README lists the bill providers that
+      are parsed (Features) and which mail servers work (Known limitations).
+  docs-supported-functions: done
+  docs-troubleshooting: done
+  docs-use-cases: done
+  dynamic-devices:
+    status: exempt
+    comment: >
+      Each config entry has exactly one service device, created at setup.
+      Nothing is discovered later.
+  entity-category:
+    status: done
+    comment: The only entity is the primary bill sensor, so it has no category.
+  entity-device-class:
+    status: exempt
+    comment: >
+      The only entity is a count of bills. No sensor device class describes
+      that.
+  entity-disabled-by-default:
+    status: done
+    comment: The only entity is the primary bill sensor and stays enabled.
+  entity-translations: done
+  exception-translations: done
+  icon-translations: done
+  reconfiguration-flow: done
+  repair-issues:
+    status: done
+    comment: >
+      A configured folder that can't be opened raises a repair issue pointing
+      at the options. Bad passwords go through the reauth flow instead.
+  stale-devices:
+    status: exempt
+    comment: >
+      Each config entry has a single fixed device that lives and goes with the
+      config entry.
+
+  # Platinum
+  async-dependency:
+    status: todo
+    comment: >
+      imapclient is blocking, so every poll runs in the executor. The async
+      option, aioimaplib (what core's imap integration uses), isn't built and
+      published from CI and ships no py.typed, so switching to it would break
+      dependency-transparency and still leave strict-typing open. Needs an
+      async IMAP library that is CI-published and typed.
+  inject-websession:
+    status: exempt
+    comment: >
+      The integration talks IMAP over a TCP/TLS socket. It makes no HTTP
+      requests, so there is no web session to inject.
+  strict-typing:
+    status: todo
+    comment: >
+      The integration code passes mypy --strict (uv run mypy, also in CI), but
+      imapclient 4.3.0 and mail-parser 4.13.0 ship no py.typed marker and have
+      no types- stub packages. Both libraries need a py.typed file (and
+      complete annotations on their public API) before this can be done.

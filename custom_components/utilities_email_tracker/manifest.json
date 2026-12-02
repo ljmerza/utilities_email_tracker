@@ -9,6 +9,7 @@
     "documentation": "https://github.com/ljmerza/utilities_email_tracker",
     "iot_class": "cloud_polling",
     "issue_tracker": "https://github.com/ljmerza/utilities_email_tracker/issues",
+    "quality_scale": "gold",
     "requirements": [
         "imapclient==4.3.0",
         "mail-parser==4.13.0",
