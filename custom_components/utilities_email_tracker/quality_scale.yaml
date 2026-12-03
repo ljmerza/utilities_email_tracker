@@ -1,3 +1,6 @@
+# manifest.json declares no tier. dependency-transparency (bronze) is todo
+# until aioimaplib is built and published from CI, and every other rule up
+# to platinum is done or exempt.
 rules:
   # Bronze
   action-setup:
@@ -15,14 +18,21 @@ rules:
   config-flow-test-coverage: done
   config-flow: done
   dependency-transparency:
-    status: done
+    status: todo
     comment: >
-      All three are open source (BSD / Apache 2.0) and published to PyPI
-      from GitHub Actions. imapclient's release.yml builds and uploads on a
-      published GitHub release, mail-parser's main.yml on a version tag push,
-      and pypdf uploads with PyPI attestations. Checked against the upstream
-      workflows in 2026-12; PyPI's file pages for the exact versions couldn't
-      be loaded to confirm per-file provenance.
+      Checked 2026-12-03 against PyPI's JSON and integrity APIs and the
+      upstream GitHub repos. aioimaplib 2.0.3 (GPL-3.0-only, on PyPI, tag
+      2.0.3 in iroco-co/aioimaplib) is the one that fails. The repo's only
+      workflow is tests.yaml, which never builds or uploads, PyPI has no
+      provenance for either 2.0.3 file, and 2.0.3 is the newest release, so
+      there's no pin to move to. Core's imap integration has this rule as todo
+      for the same library. mail-parser 4.13.0 (Apache-2.0, tag 4.13.0) is
+      uploaded by the "Publish to PyPI" step of main.yml on the tag push (run
+      46764794622, finished a few seconds after the files landed on PyPI),
+      with a token, so there are no PyPI attestations. pypdf 6.14.2
+      (BSD-3-Clause, tag 6.14.2) has PyPI provenance from py-pdf/pypdf's
+      publish-to-pypi.yaml for both files. Done once aioimaplib publishes from
+      CI.
   docs-actions:
     status: exempt
     comment: The integration doesn't register any service actions.
