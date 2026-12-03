@@ -24,6 +24,7 @@ as a sensor with detailed attributes.
   per email), so providers that only attach the bill as a PDF still parse
 - Pluggable per-provider parsers — current bundled parsers:
   - Duke Energy
+  - Enbridge Gas (eBill notifications)
   - EWA Bahrain (Electricity and Water Authority — PDF bills)
   - PSNC Energy (Piedmont Natural Gas)
   - City of Raleigh Water

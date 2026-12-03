@@ -36,7 +36,6 @@ IDENTIFIERS = (
     "psnc energy",
     "messages.psncenergy.com",
     "dominion energy",
-    "enbridge gas",
     "dominionenergync.com",
 )
 
