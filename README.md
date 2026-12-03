@@ -66,7 +66,7 @@ Add Integration → Utilities Email Tracker**.
 | Folder           | `INBOX`          | Mailbox/folder to scan.                                            |
 | Days old         | `30`             | Lookback window for messages.                                      |
 | Scan interval    | `30` minutes     | How often the coordinator polls.                                   |
-| Max messages     | `100`            | Upper bound per poll to avoid expensive scans.                     |
+| Max messages     | `100`            | Most bills kept on the sensor, newest first. Every message in the window is still downloaded. |
 
 The setup form asks for Email, Password, IMAP server, IMAP port, Use SSL and
 Days old. Folder, Days old, Scan interval and Max messages are options you
@@ -178,6 +178,10 @@ Swap `sensor.you_example_com_utility_bills` for your own entity id.
   currencies if your bills are in more than one.
 - Password-protected or malformed PDF attachments are skipped, and only the
   first 3 PDFs / 5 MB / 10 pages of an email are read.
+- With Use SSL on, the server's certificate is checked against Home
+  Assistant's certifi CA bundle, not the system trust store. A self-hosted
+  mail server whose CA is only in the system store fails the connection, and
+  there's no option to skip the check.
 
 ## Adding a new provider parser
 

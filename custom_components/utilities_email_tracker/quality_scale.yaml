@@ -173,5 +173,5 @@ rules:
       The integration passes mypy --strict (uv run mypy, also in CI) and uses
       the typed UtilitiesEmailTrackerConfigEntry everywhere. aioimaplib 2.0.3
       and mail-parser 4.13.0 ship no py.typed, so mypy treats them as Any.
-      The rule only recommends a typed library. Core's own imap integration
-      runs on the same untyped aioimaplib and is listed in .strict-typing.
+      The rule only recommends a typed library, and mypy --strict passing on
+      this integration's own code is what makes this done.
