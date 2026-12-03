@@ -4,7 +4,10 @@ All account numbers, names and addresses below are made up.
 """
 from __future__ import annotations
 
+import importlib
 from typing import Any
+
+import pytest
 
 from custom_components.utilities_email_tracker import parsers
 from custom_components.utilities_email_tracker.parsers import extract_bills
@@ -330,3 +333,54 @@ def test_ewa_impossible_date_and_empty_mail() -> None:
     assert bill["status"] == "due"
 
     assert parse_ewa_bahrain(make_email("", subject="ewa.bahrain")) is None
+
+
+# Helpers every parser carries its own copy of
+
+
+PARSER_MODULES = [
+    "duke_energy",
+    "enbridge_gas",
+    "ewa_bahrain",
+    "psnc_energy",
+    "raleigh_water",
+    "truist_mortgage",
+]
+
+
+def _parser_module(name: str) -> Any:
+    return importlib.import_module(
+        f"custom_components.utilities_email_tracker.parsers.{name}"
+    )
+
+
+@pytest.mark.parametrize("name", PARSER_MODULES)
+def test_normalize_handles_odd_quopri_results(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _parser_module(name)
+
+    monkeypatch.setattr(module.quopri, "decodestring", lambda value: "<p>text</p>")
+    assert module._normalize("ignored") == "text"
+
+    def broken(value: Any) -> bytes:
+        raise ValueError("not quoted-printable")
+
+    monkeypatch.setattr(module.quopri, "decodestring", broken)
+    assert module._normalize(b"<p>raw bytes</p>") == "raw bytes"
+
+
+@pytest.mark.parametrize("name", PARSER_MODULES)
+def test_amount_without_digits(name: str) -> None:
+    module = _parser_module(name)
+    parse_amount = getattr(module, "_parse_amount", None) or module._parse_amount_bd
+    display, value = parse_amount(",")
+    assert display is not None
+    assert value is None
+
+
+@pytest.mark.parametrize("name", PARSER_MODULES)
+def test_status_with_bad_iso_date(name: str) -> None:
+    module = _parser_module(name)
+    args = ("not-a-date", None) if name == "truist_mortgage" else ("not-a-date",)
+    assert module._derive_status(*args) == "due"
