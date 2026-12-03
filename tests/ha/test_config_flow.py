@@ -11,7 +11,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, InvalidData
 
 from custom_components.utilities_email_tracker.const import (
     CONF_DAYS_OLD,
@@ -278,6 +278,38 @@ async def test_reconfigure_flow(
     mock_imap.plain_cls.assert_called_with(
         "outlook.office365.com", 143, timeout=10
     )
+
+
+@pytest.mark.parametrize("port", [0, 65536, 70000])
+async def test_port_out_of_range_is_rejected(
+    hass: HomeAssistant,
+    mock_imap: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    port: int,
+) -> None:
+    """The setup and reconfigure forms reject a port outside 1-65535."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    with pytest.raises(InvalidData) as exc:
+        await hass.config_entries.flow.async_configure(
+            result["flow_id"], {**USER_INPUT, CONF_IMAP_PORT: port}
+        )
+    assert CONF_IMAP_PORT in exc.value.schema_errors
+
+    mock_config_entry.add_to_hass(hass)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    with pytest.raises(InvalidData) as exc:
+        await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_IMAP_SERVER: "imap.example.com",
+                CONF_IMAP_PORT: port,
+                CONF_USE_SSL: True,
+            },
+        )
+    assert CONF_IMAP_PORT in exc.value.schema_errors
+    mock_imap.login.assert_not_called()
 
 
 async def test_options_flow(

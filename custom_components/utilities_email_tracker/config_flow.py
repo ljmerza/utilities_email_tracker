@@ -138,7 +138,7 @@ class UtilitiesEmailTrackerConfigFlow(ConfigFlow, domain=DOMAIN):
                 ): cv.string,
                 vol.Optional(
                     CONF_IMAP_PORT, default=DEFAULT_IMAP_PORT
-                ): cv.positive_int,
+                ): cv.port,
                 vol.Optional(
                     CONF_USE_SSL, default=DEFAULT_USE_SSL
                 ): cv.boolean,
@@ -209,7 +209,7 @@ class UtilitiesEmailTrackerConfigFlow(ConfigFlow, domain=DOMAIN):
                 vol.Required(
                     CONF_IMAP_PORT,
                     default=current.get(CONF_IMAP_PORT, DEFAULT_IMAP_PORT),
-                ): cv.positive_int,
+                ): cv.port,
                 vol.Required(
                     CONF_USE_SSL,
                     default=current.get(CONF_USE_SSL, DEFAULT_USE_SSL),
