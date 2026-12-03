@@ -1,6 +1,7 @@
 """Data update coordinator for Utilities Email Tracker."""
 from __future__ import annotations
 
+import asyncio
 import base64
 from collections.abc import Mapping
 from datetime import date, datetime, timedelta, timezone
@@ -8,7 +9,15 @@ import logging
 import re
 from typing import Any
 
-from aioimaplib import IMAP4, IMAP4_SSL, NONAUTH, AioImapException, Response, quoted
+from aioimaplib import (
+    IMAP4,
+    IMAP4_SSL,
+    NONAUTH,
+    SELECTED,
+    AioImapException,
+    Response,
+    quoted,
+)
 from mailparser import parse_from_bytes
 
 from homeassistant.config_entries import ConfigEntry
@@ -57,8 +66,14 @@ _LOGGER = logging.getLogger(__name__)
 type UtilitiesEmailTrackerConfigEntry = ConfigEntry[UtilitiesEmailTrackerCoordinator]
 
 
-# RFC 5530 response codes that mean "try again later", not "wrong password".
-_TRANSIENT_LOGIN_CODES = frozenset({"UNAVAILABLE", "SERVERBUG", "INUSE", "LIMIT"})
+# RFC 5530 response codes that mean "try again later", not "wrong password"
+# or "no such folder".
+_TRANSIENT_CODES = frozenset({"UNAVAILABLE", "SERVERBUG", "INUSE", "LIMIT"})
+# A failed LOGIN with one of these can't be fixed with a new password.
+# PRIVACYREQUIRED is the server refusing a password without TLS.
+_NOT_CREDENTIALS_CODES = _TRANSIENT_CODES | {"PRIVACYREQUIRED"}
+# Upper bound on the goodbye, so a slow server can't hold up a form.
+_LOGOUT_TIMEOUT = 2
 _RESPONSE_CODE_RE = re.compile(r"\[([A-Z][A-Z0-9-]*)")
 # "12 FETCH (UID 345 BODY[] {2048}" starts each message in a FETCH response.
 _FETCH_START_RE = re.compile(rb"^\d+ FETCH \(")
@@ -77,13 +92,17 @@ def folder_issue_id(entry_id: str) -> str:
 def is_rejected_login(response: Response) -> bool:
     """Return True when a failed LOGIN means the credentials are wrong.
 
-    Servers also answer LOGIN with NO for temporary trouble on their side,
-    like Gmail's [UNAVAILABLE]. Those should be retried, not sent to reauth.
+    Only a NO counts. Servers also answer NO for temporary trouble on their
+    side, like Gmail's [UNAVAILABLE], and NO [PRIVACYREQUIRED] when they won't
+    take a password without TLS. BAD means the server didn't take the command
+    at all, which is what some send when LOGIN is off without TLS. A new
+    password fixes none of those, so they shouldn't start reauth.
     A connection that drops during LOGIN never gets here, it times out.
     """
-    status = _response_text(response)
-    match = _RESPONSE_CODE_RE.search(status)
-    return match is None or match.group(1) not in _TRANSIENT_LOGIN_CODES
+    return (
+        response.result == "NO"
+        and _response_code(response) not in _NOT_CREDENTIALS_CODES
+    )
 
 
 class LoginRejectedError(Exception):
@@ -130,24 +149,48 @@ async def async_connect(config: Mapping[str, Any], folder: str) -> IMAP4:
                     raise LoginRejectedError(_response_text(response))
                 raise ImapCommandError(f"LOGIN: {_response_text(response)}")
 
-        response = await client.select(quoted(encode_folder(folder)))
+        # EXAMINE opens the folder read-only, so other clients keep their
+        # \Recent flags too.
+        response = await client.examine(quoted(encode_folder(folder)))
         if response.result != "OK":
+            if _response_code(response) in _TRANSIENT_CODES:
+                raise ImapCommandError(f"EXAMINE: {_response_text(response)}")
             raise FolderNotFoundError(folder)
-    except Exception:
+        # aioimaplib only moves to SELECTED after select(), and refuses UID
+        # commands until it does. EXAMINE leaves the connection in the same
+        # state as SELECT on the server's side.
+        client.protocol.state = SELECTED
+    except BaseException:
+        # BaseException so a cancelled setup or unload still closes the socket.
         await async_disconnect(client)
         raise
     return client
 
 
 async def async_disconnect(client: IMAP4) -> None:
-    """Log out and close the connection, ignoring a server that already left."""
-    try:
-        await client.logout()
-    except (AioImapException, OSError) as err:
-        _LOGGER.debug("IMAP logout failed: %r", err)
-    finally:
-        if (transport := client.protocol.transport) is not None:
-            transport.close()
+    """Log out and close the connection, ignoring a server that already left.
+
+    LOGOUT is skipped when the connection is already gone, a command never got
+    its answer, or the task is being cancelled. aioimaplib would queue it
+    behind the stuck command and wait out a second full timeout.
+    """
+    protocol = client.protocol
+    transport = protocol.transport
+    task = asyncio.current_task()
+    if (
+        transport is not None
+        and not transport.is_closing()
+        and protocol.pending_sync_command is None
+        and not protocol.pending_async_commands
+        and (task is None or not task.cancelling())
+    ):
+        try:
+            async with asyncio.timeout(_LOGOUT_TIMEOUT):
+                await client.logout()
+        except (AioImapException, OSError) as err:
+            _LOGGER.debug("IMAP logout failed: %r", err)
+    if transport is not None:
+        transport.close()
 
 
 async def async_fetch_messages(
@@ -230,6 +273,12 @@ def encode_folder(name: str) -> str:
 def imap_date(value: date) -> str:
     """Format a date for SEARCH SINCE without depending on the locale."""
     return f"{value.day:02d}-{_MONTHS[value.month - 1]}-{value.year}"
+
+
+def _response_code(response: Response) -> str | None:
+    """Return the response code of a tagged response, like "UNAVAILABLE"."""
+    match = _RESPONSE_CODE_RE.search(_response_text(response))
+    return match.group(1) if match else None
 
 
 def _response_text(response: Response) -> str:

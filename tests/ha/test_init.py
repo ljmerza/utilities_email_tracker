@@ -291,7 +291,7 @@ async def test_dedupe_and_max_messages(
         "<2@example.com>",
     ]
     assert state.attributes["summary"]["total_amount_due"] == 246.9
-    mock_imap.select.assert_called_with('"INBOX"')
+    mock_imap.examine.assert_called_with('"INBOX"')
 
 
 async def test_empty_mailbox(
@@ -333,7 +333,7 @@ async def test_auth_failure_starts_reauth(
     assert len(flows) == 1
     assert flows[0]["context"]["source"] == SOURCE_REAUTH
     assert flows[0]["context"]["entry_id"] == mock_config_entry.entry_id
-    mock_imap.select.assert_not_called()
+    mock_imap.examine.assert_not_called()
     mock_imap.protocol.transport.close.assert_called()
 
 
@@ -342,10 +342,21 @@ async def test_auth_failure_starts_reauth(
     [
         {"return_value": Response("NO", [b"[UNAVAILABLE] Temporary authentication failure"])},
         {"return_value": Response("NO", [b"[SERVERBUG] Internal error occurred"])},
+        # Refusing a password without TLS isn't a wrong password.
+        {"return_value": Response("NO", [b"[PRIVACYREQUIRED] Use TLS"])},
+        {"return_value": Response("BAD", [b"[PRIVACYREQUIRED] LOGIN disabled"])},
+        {"return_value": Response("BAD", [b"Command not permitted"])},
         # A connection that drops during LOGIN never answers, so it times out.
         {"side_effect": TimeoutError()},
     ],
-    ids=["unavailable", "serverbug", "dropped"],
+    ids=[
+        "unavailable",
+        "serverbug",
+        "privacyrequired",
+        "bad-privacyrequired",
+        "bad",
+        "dropped",
+    ],
 )
 async def test_temporary_login_failure_retries_setup(
     hass: HomeAssistant,
@@ -400,6 +411,8 @@ def test_is_rejected_login() -> None:
     assert not is_rejected_login(no(b"[UNAVAILABLE] later"))
     assert not is_rejected_login(no(b"[INUSE] later"))
     assert not is_rejected_login(no(b"[LIMIT] too many"))
+    assert not is_rejected_login(no(b"[PRIVACYREQUIRED] Use TLS"))
+    assert not is_rejected_login(Response("BAD", [b"LOGIN disabled"]))
     # Only the tagged status line (the last one) counts.
     assert not is_rejected_login(no(b"[ALERT] Heads up", b"[UNAVAILABLE] later"))
 
@@ -449,7 +462,7 @@ async def test_preauthenticated_connection_skips_login(
     mock_imap: MagicMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """A server that greets with PREAUTH goes straight to selecting the folder."""
+    """A server that greets with PREAUTH goes straight to opening the folder."""
 
     async def preauth() -> None:
         mock_imap.protocol.state = AUTH
@@ -460,17 +473,42 @@ async def test_preauthenticated_connection_skips_login(
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
     mock_imap.login.assert_not_called()
-    mock_imap.select.assert_called_with('"INBOX"')
+    mock_imap.examine.assert_called_with('"INBOX"')
 
 
-async def test_dropped_select_is_not_a_missing_folder(
+async def test_dropped_examine_is_not_a_missing_folder(
     hass: HomeAssistant,
     mock_imap: MagicMock,
     mock_config_entry: MockConfigEntry,
     issue_registry: ir.IssueRegistry,
 ) -> None:
-    """A connection that drops during SELECT doesn't raise the folder repair."""
-    mock_imap.select.side_effect = TimeoutError()
+    """A connection that drops during EXAMINE doesn't raise the folder repair."""
+    mock_imap.examine.side_effect = TimeoutError()
+    await setup_entry(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert issue_registry.async_get_issue(
+        DOMAIN, FOLDER_ISSUE.format(mock_config_entry.entry_id)
+    ) is None
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        b"[UNAVAILABLE] Mailbox temporarily unavailable",
+        b"[SERVERBUG] Internal error occurred",
+        b"[INUSE] Mailbox in use",
+    ],
+)
+async def test_temporary_examine_failure_is_not_a_missing_folder(
+    hass: HomeAssistant,
+    mock_imap: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+    status: bytes,
+) -> None:
+    """A folder the server can't open right now doesn't raise the folder repair."""
+    mock_imap.examine.return_value = Response("NO", [status])
     await setup_entry(hass, mock_config_entry)
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
@@ -494,10 +532,10 @@ async def test_missing_folder_raises_and_clears_repair(
     serve(mock_imap, {1: make_message(DUKE_BODY)})
     await setup_entry(hass, entry)
     assert entry.state is ConfigEntryState.LOADED
-    mock_imap.select.assert_called_with('"Bills"')
+    mock_imap.examine.assert_called_with('"Bills"')
 
     issue_id = FOLDER_ISSUE.format(entry.entry_id)
-    mock_imap.select.return_value = Response(
+    mock_imap.examine.return_value = Response(
         "NO", [b"[NONEXISTENT] Unknown Mailbox: Bills (Failure)"]
     )
     await entry.runtime_data.async_refresh()
@@ -518,7 +556,7 @@ async def test_missing_folder_raises_and_clears_repair(
         "The mail folder Bills could not be opened"
     )
 
-    reset_imap(mock_imap, "select")
+    reset_imap(mock_imap, "examine")
     await entry.runtime_data.async_refresh()
     await hass.async_block_till_done()
 
@@ -543,7 +581,7 @@ async def test_unload_deletes_repair(
     await setup_entry(hass, entry)
     assert entry.state is ConfigEntryState.LOADED
 
-    mock_imap.select.return_value = Response("NO", [b"[NONEXISTENT] Unknown Mailbox"])
+    mock_imap.examine.return_value = Response("NO", [b"[NONEXISTENT] Unknown Mailbox"])
     await entry.runtime_data.async_refresh()
     await hass.async_block_till_done()
     issue_id = FOLDER_ISSUE.format(entry.entry_id)
@@ -583,7 +621,7 @@ async def test_remove_entry_deletes_repair(
     issue_registry: ir.IssueRegistry,
 ) -> None:
     """Deleting the entry takes its repair issue with it."""
-    mock_imap.select.return_value = Response("NO", [b"[NONEXISTENT] Unknown Mailbox"])
+    mock_imap.examine.return_value = Response("NO", [b"[NONEXISTENT] Unknown Mailbox"])
     await setup_entry(hass, mock_config_entry)
     issue_id = FOLDER_ISSUE.format(mock_config_entry.entry_id)
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None

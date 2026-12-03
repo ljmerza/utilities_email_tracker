@@ -74,7 +74,7 @@ def search_response(uids: list[int]) -> Response:
 
 DEFAULT_RESPONSES: dict[str, Response] = {
     "login": Response("OK", [b"CAPABILITY IMAP4rev1 IDLE", b"Logged in"]),
-    "select": Response("OK", [b"2 EXISTS", b"[READ-WRITE] Select completed"]),
+    "examine": Response("OK", [b"2 EXISTS", b"[READ-ONLY] Examine completed"]),
     "uid_search": search_response([]),
     "uid": fetch_response({}),
     "logout": Response("OK", [b"BYE Logging out", b"Logout completed"]),
@@ -97,6 +97,9 @@ def mock_imap() -> Generator[MagicMock]:
     client = MagicMock()
     client.protocol.state = STARTED
     client.protocol.transport = MagicMock()
+    client.protocol.transport.is_closing.return_value = False
+    client.protocol.pending_sync_command = None
+    client.protocol.pending_async_commands = {}
 
     async def wait_hello_from_server() -> None:
         client.protocol.state = NONAUTH

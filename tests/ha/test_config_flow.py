@@ -65,7 +65,7 @@ async def test_user_flow_creates_entry(
     # Once to validate, once when the new entry sets up.
     assert mock_imap.login.call_count == 2
     mock_imap.login.assert_called_with('"Bills@Example.com"', "app-password")
-    mock_imap.select.assert_called_with('"INBOX"')
+    mock_imap.examine.assert_called_with('"INBOX"')
     assert mock_imap.logout.call_count == 2
 
 
@@ -82,10 +82,15 @@ async def test_user_flow_creates_entry(
             {"return_value": Response("NO", [b"[UNAVAILABLE] Temporary failure"])},
             "cannot_connect",
         ),
+        (
+            "login",
+            {"return_value": Response("BAD", [b"[PRIVACYREQUIRED] LOGIN disabled"])},
+            "cannot_connect",
+        ),
         ("login", {"side_effect": AioImapException("command LOGIN illegal")}, "cannot_connect"),
         ("login", {"side_effect": TimeoutError()}, "cannot_connect"),
         (
-            "select",
+            "examine",
             {"return_value": Response("NO", [b"[NONEXISTENT] Unknown Mailbox"])},
             "cannot_connect",
         ),
@@ -254,4 +259,4 @@ async def test_options_flow(
     assert mock_config_entry.options == new_options
     assert mock_config_entry.runtime_data.update_interval == timedelta(minutes=15)
     # The reload picked the new folder up.
-    mock_imap.select.assert_called_with('"Bills"')
+    mock_imap.examine.assert_called_with('"Bills"')

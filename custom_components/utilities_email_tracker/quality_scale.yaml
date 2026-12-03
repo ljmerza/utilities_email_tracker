@@ -71,10 +71,18 @@ rules:
   reauthentication-flow:
     status: done
     comment: >
-      A rejected login starts reauth. A login that fails because the
-      connection dropped or the server answered [UNAVAILABLE], [SERVERBUG],
-      [INUSE] or [LIMIT] is retried on the next poll instead.
-  test-coverage: done
+      A NO to LOGIN starts reauth. A login that fails because the
+      connection dropped, the server answered BAD, or the NO came with
+      [UNAVAILABLE], [SERVERBUG], [INUSE], [LIMIT] or [PRIVACYREQUIRED] is
+      retried on the next poll instead, since a new password can't fix any of
+      those.
+  test-coverage:
+    status: done
+    comment: >
+      Most tests mock aioimaplib. tests/ha/test_imap_server.py also runs the
+      real client against a scripted IMAP server on 127.0.0.1, so the shape
+      of its SEARCH and FETCH responses and the connection cleanup are
+      covered too.
 
   # Gold
   devices: done
@@ -128,7 +136,9 @@ rules:
     comment: >
       A configured folder that can't be opened raises a repair issue pointing
       at the options. It's removed on the next good poll, on unload and when
-      the entry is deleted. Bad passwords go through the reauth flow instead.
+      the entry is deleted. A folder the server can't open right now
+      ([UNAVAILABLE], [SERVERBUG], [INUSE], [LIMIT]) is retried without a
+      repair. Bad passwords go through the reauth flow instead.
   stale-devices:
     status: exempt
     comment: >
