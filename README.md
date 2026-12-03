@@ -221,7 +221,7 @@ already swallows parser exceptions.
   new app password in the prompt.
 - **Reporting a parser bug:** download the diagnostics from the integration's
   three-dot menu and attach them to the issue. Credentials, account numbers,
-  addresses and email subjects are redacted.
+  names, addresses and email subjects are redacted.
 
 ## Removal
 

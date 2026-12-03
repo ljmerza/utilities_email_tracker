@@ -11,6 +11,7 @@ from pytest_homeassistant_custom_component.typing import ClientSessionGenerator
 
 from homeassistant.core import HomeAssistant
 
+from ..test_parsers import PSNC_BODY, RALEIGH_BODY
 from .test_init import DUKE_BODY, make_message, serve, setup_entry
 
 REDACTED = "**REDACTED**"
@@ -45,3 +46,39 @@ async def test_diagnostics_redacts_account_details(
     assert diagnostics["data"]["summary"]["by_provider"] == {"Duke Energy": 1}
     assert "app-password" not in str(diagnostics)
     assert "1234-5678" not in str(diagnostics)
+
+
+async def test_diagnostics_redacts_name_and_address(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_imap: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """The customer name and service address some parsers pull out are redacted."""
+    serve(
+        mock_imap,
+        {
+            1: make_message(
+                "See below.", html=RALEIGH_BODY, message_id="<raleigh@example.com>"
+            ),
+            2: make_message(
+                "See below.",
+                html=PSNC_BODY.replace("1 Example St", "2 Sample Rd"),
+                message_id="<psnc@example.com>",
+            ),
+        },
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    diagnostics = await get_diagnostics_for_config_entry(
+        hass, hass_client, mock_config_entry
+    )
+
+    bills = {bill["provider"]: bill for bill in diagnostics["data"]["bills"]}
+    raleigh = bills["City of Raleigh Water"]
+    assert raleigh["customer_name"] == REDACTED
+    assert raleigh["service_address"] == REDACTED
+    assert bills["PSNC Energy"]["service_address"] == REDACTED
+    assert "Jane Doe" not in str(diagnostics)
+    assert "Example St" not in str(diagnostics)
+    assert "Sample Rd" not in str(diagnostics)

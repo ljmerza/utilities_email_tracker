@@ -78,7 +78,12 @@ rules:
 
   # Gold
   devices: done
-  diagnostics: done
+  diagnostics:
+    status: done
+    comment: >
+      The password, mailbox address, account numbers, customer names,
+      service addresses, senders, subjects and snippets are redacted.
+      Amounts, dates and providers stay so a parser bug can be reported.
   discovery:
     status: exempt
     comment: >

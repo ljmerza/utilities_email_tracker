@@ -15,9 +15,11 @@ TO_REDACT = {
     CONF_EMAIL,
     CONF_PASSWORD,
     "account_number",
+    "customer_name",
     "from",
     "from_address",
     "id",
+    "service_address",
     "snippet",
     "subject",
 }
