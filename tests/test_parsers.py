@@ -143,7 +143,7 @@ def test_psnc_quoted_printable_and_overdue() -> None:
 
 def test_psnc_odd_values() -> None:
     bill = parse_psnc_energy(
-        make_email("Enbridge Gas\nAccount Ending In: abc\nDate of Bank Draft: soon")
+        make_email("Dominion Energy\nAccount Ending In: abc\nDate of Bank Draft: soon")
     )
     assert bill is not None
     assert bill["account_number"] is None
