@@ -13,7 +13,9 @@ rules:
       show up a few times a month. The Scan interval option (5 to 1440 minutes)
       lets people change it. The rule asks for a default interval that serves
       most users and doesn't rule out a user-set one.
-  brands: done
+  brands:
+    status: done
+    comment: Icon ships in the local brand/ folder, which Home Assistant serves from 2026.3. On 2025.8 through 2026.2 the integration shows no icon.
   common-modules: done
   config-flow-test-coverage: done
   config-flow:

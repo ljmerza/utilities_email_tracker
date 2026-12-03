@@ -45,7 +45,7 @@ from .coordinator import (
 )
 
 if TYPE_CHECKING:
-    # Home Assistant 2026.10+ validates with probatio and aliases voluptuous
+    # Home Assistant 2026.9+ validates with probatio and aliases voluptuous
     # to it at runtime; type against probatio, import voluptuous so older
     # releases keep working.
     import probatio as vol
