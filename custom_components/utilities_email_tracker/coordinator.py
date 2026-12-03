@@ -347,7 +347,7 @@ class UtilitiesEmailTrackerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 translation_key="cannot_connect",
             ) from err
         except Exception as err:
-            _LOGGER.debug("Unexpected error polling %s", email, exc_info=True)
+            _LOGGER.exception("Unexpected error polling %s", email)
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="update_failed",
