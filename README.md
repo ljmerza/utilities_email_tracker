@@ -36,9 +36,9 @@ as a sensor with detailed attributes.
 
 ## Installation
 
-Needs Home Assistant 2026.11 or newer. That's the first release whose
-built-in IMAP integration uses the same aioimaplib version as this one, so
-the two don't fight over it.
+Needs Home Assistant 2025.8 or newer. aioimaplib is required as
+`>=2.0.1`, so it uses whatever version Home Assistant's built-in IMAP
+integration already installed instead of fighting over it.
 
 ### HACS (recommended)
 

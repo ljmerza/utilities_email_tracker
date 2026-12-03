@@ -102,7 +102,10 @@ electricity + water). Convention, modeled by `parsers/ewa_bahrain.py`:
 
 ## Releases
 
-- `manifest.json` `requirements` must stay `==`-pinned and alphabetically
-  sorted (hassfest enforces this).
+- `manifest.json` `requirements` stay sorted and `==`-pinned, except for
+  libraries Home Assistant ships in `requirements_all.txt`. aioimaplib is
+  one, so it's a `>=` floor no higher than the version on the `hacs.json`
+  minimum (hassfest rejects an `==` there). Keep the `pyproject.toml` dev
+  group in sync with the manifest.
 - Version bumps are separate commits; the release workflow requires the git
   tag to equal the manifest version.
