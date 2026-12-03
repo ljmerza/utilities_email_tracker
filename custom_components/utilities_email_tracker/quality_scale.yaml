@@ -127,10 +127,11 @@ rules:
     status: done
     comment: The only entity is the primary bill sensor, so it has no category.
   entity-device-class:
-    status: exempt
+    status: done
     comment: >
-      The only entity is a count of bills. No sensor device class describes
-      that.
+      The rule asks for device classes where possible. The only entity is a
+      count of bills, and no SensorDeviceClass fits a bill count, so it has
+      none.
   entity-disabled-by-default:
     status: done
     comment: The only entity is the primary bill sensor and stays enabled.
