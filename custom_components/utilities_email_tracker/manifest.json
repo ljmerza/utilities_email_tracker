@@ -7,8 +7,12 @@
     "config_flow": true,
     "dependencies": [],
     "documentation": "https://github.com/ljmerza/utilities_email_tracker",
+    "integration_type": "service",
     "iot_class": "cloud_polling",
     "issue_tracker": "https://github.com/ljmerza/utilities_email_tracker/issues",
+    "loggers": [
+        "aioimaplib"
+    ],
     "requirements": [
         "aioimaplib==2.0.3",
         "mail-parser==4.13.0",
