@@ -7,6 +7,8 @@ server misbehaves.
 from __future__ import annotations
 
 import asyncio
+import gc
+import socket
 import time
 from collections.abc import AsyncGenerator, Callable
 from datetime import date, timedelta
@@ -54,6 +56,7 @@ class FakeImapServer:
 
     def __init__(self) -> None:
         self.commands: list[str] = []
+        self.greet = True
         self.received = asyncio.Event()
         self.client_gone = asyncio.Event()
         self.replies: dict[str, Any] = {
@@ -81,7 +84,8 @@ class FakeImapServer:
     async def _serve(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
-        writer.write(b"* OK IMAP4rev1 Service Ready\r\n")
+        if self.greet:
+            writer.write(b"* OK IMAP4rev1 Service Ready\r\n")
         try:
             while line := await reader.readline():
                 tag, _, command = line.rstrip(b"\r\n").partition(b" ")
@@ -241,3 +245,68 @@ async def test_cancel_closes_the_connection(imap_server: FakeImapServer) -> None
         await task
     await asyncio.wait_for(imap_server.client_gone.wait(), 1)
     assert "LOGOUT" not in imap_server.commands
+
+
+def closed_port() -> int:
+    """Return a localhost port nothing listens on."""
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port: int = sock.getsockname()[1]
+    return port
+
+
+async def test_refused_connection_fails_right_away(
+    hass: HomeAssistant, socket_enabled: None
+) -> None:
+    """A refused connection comes back as itself, not as a timeout later.
+
+    aioimaplib 2.0.1 never awaited its connection task, so this used to wait
+    out the whole timeout and leave asyncio logging "Task exception was never
+    retrieved".
+    """
+    loop = asyncio.get_running_loop()
+    unhandled: list[dict[str, Any]] = []
+    previous = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _loop, context: unhandled.append(context))
+    config = {
+        CONF_EMAIL: "bills@example.com",
+        CONF_PASSWORD: "app-password",
+        CONF_IMAP_SERVER: "127.0.0.1",
+        CONF_IMAP_PORT: closed_port(),
+        CONF_USE_SSL: False,
+    }
+    try:
+        start = time.monotonic()
+        try:
+            await async_connect(config, "INBOX")
+        except ConnectionRefusedError:
+            pass
+        else:
+            pytest.fail("connected to a closed port")
+        elapsed = time.monotonic() - start
+        # The connection task is unreachable now, so a never-retrieved
+        # exception would be reported here.
+        gc.collect()
+    finally:
+        loop.set_exception_handler(previous)
+
+    assert elapsed < 2
+    assert not unhandled
+
+
+async def test_server_that_never_greets_times_out(
+    imap_server: FakeImapServer,
+) -> None:
+    """A server that takes the connection but never says hello costs one timeout."""
+    imap_server.greet = False
+    with patch(
+        "custom_components.utilities_email_tracker.coordinator.IMAP_TIMEOUT", 0.5
+    ):
+        start = time.monotonic()
+        with pytest.raises(TimeoutError):
+            await async_connect(imap_server.config(), "INBOX")
+        elapsed = time.monotonic() - start
+
+    assert elapsed < 0.9
+    assert imap_server.commands == []
+    await asyncio.wait_for(imap_server.client_gone.wait(), 1)

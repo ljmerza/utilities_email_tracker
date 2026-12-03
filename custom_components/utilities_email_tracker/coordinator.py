@@ -141,7 +141,7 @@ async def async_connect(config: Mapping[str, Any], folder: str) -> IMAP4:
         client = IMAP4(host, port, timeout=IMAP_TIMEOUT)
 
     try:
-        await client.wait_hello_from_server()
+        await _async_wait_hello(client)
         if client.protocol.state == NONAUTH:
             response = await client.login(quoted(username), config[CONF_PASSWORD])
             if response.result != "OK":
@@ -165,6 +165,22 @@ async def async_connect(config: Mapping[str, Any], folder: str) -> IMAP4:
         await async_disconnect(client)
         raise
     return client
+
+
+async def _async_wait_hello(client: IMAP4) -> None:
+    """Wait for the connection to open and the server's greeting, in one timeout.
+
+    aioimaplib 2.0.1 never awaits its own connection task, so a refused
+    connection, a failed DNS lookup or a bad TLS handshake waited out the whole
+    timeout, came back as a timeout, and asyncio logged "Task exception was
+    never retrieved" on top. 2.0.3 awaits it. Awaiting it here first works on
+    both, and the real error comes back right away.
+    """
+    connecting = getattr(client, "_client_task", None)
+    async with asyncio.timeout(IMAP_TIMEOUT):
+        if isinstance(connecting, asyncio.Future):
+            await connecting
+        await client.wait_hello_from_server()
 
 
 async def async_disconnect(client: IMAP4) -> None:
