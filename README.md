@@ -36,6 +36,10 @@ as a sensor with detailed attributes.
 
 ## Installation
 
+Needs Home Assistant 2026.11 or newer. That's the first release whose
+built-in IMAP integration uses the same aioimaplib version as this one, so
+the two don't fight over it.
+
 ### HACS (recommended)
 
 1. Open HACS in Home Assistant.
