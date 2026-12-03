@@ -149,3 +149,22 @@ def test_registered_in_extract_bills():
     bills = extract_bills([_email(ENBRIDGE_HTML)])
 
     assert [bill["provider"] for bill in bills] == ["Enbridge Gas"]
+
+
+def test_needs_at_least_one_bill_field():
+    assert parse_enbridge_gas(_email("", subject="Enbridge Gas newsletter")) is None
+    assert parse_enbridge_gas(_email("Enbridge Gas safety tips")) is None
+
+
+def test_partial_notice():
+    account_only = parse_enbridge_gas(_email("Enbridge Gas Account: 1234-56"))
+    assert account_only["account_number"] == "123456"
+    assert account_only["amount_due"] is None
+    assert account_only["due_date"] is None
+    assert account_only["status"] == "due"
+
+    odd_date = parse_enbridge_gas(_email("Enbridge Gas Payment due: soon", **{"from": None}))
+    assert odd_date["due_date"] == "soon"
+    assert odd_date["due_date_iso"] is None
+    assert odd_date["status"] == "due"
+    assert "from" not in odd_date

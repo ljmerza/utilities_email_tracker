@@ -1,0 +1,9 @@
+{
+  "entity": {
+    "sensor": {
+      "utility_bills": {
+        "default": "mdi:file-document-outline"
+      }
+    }
+  }
+}

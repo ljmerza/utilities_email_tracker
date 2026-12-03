@@ -11,6 +11,38 @@
           "imap_port": "IMAP Port",
           "use_ssl": "Use SSL",
           "days_old": "Days to scan (maximum lookback)"
+        },
+        "data_description": {
+          "email": "The mailbox address, also used as the IMAP login.",
+          "password": "For Gmail and other accounts with 2FA, use an app password.",
+          "imap_server": "Hostname of your IMAP server, like imap.gmail.com.",
+          "imap_port": "993 for IMAP over SSL.",
+          "use_ssl": "Turn off only for servers that don't support SSL.",
+          "days_old": "How many days of mail to look through for bills."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Reauthenticate {email}",
+        "description": "The mail server rejected the password for {email}. Enter a new one.",
+        "data": {
+          "password": "Password (app password recommended)"
+        },
+        "data_description": {
+          "password": "For Gmail and other accounts with 2FA, use an app password."
+        }
+      },
+      "reconfigure": {
+        "title": "Reconfigure {email}",
+        "description": "Change the IMAP server settings for {email}.",
+        "data": {
+          "imap_server": "IMAP Server",
+          "imap_port": "IMAP Port",
+          "use_ssl": "Use SSL"
+        },
+        "data_description": {
+          "imap_server": "Hostname of your IMAP server, like imap.gmail.com.",
+          "imap_port": "993 for IMAP over SSL.",
+          "use_ssl": "Turn off only for servers that don't support SSL."
         }
       }
     },
@@ -20,7 +52,9 @@
       "unknown": "Unexpected error occurred"
     },
     "abort": {
-      "already_configured": "This email account is already configured"
+      "already_configured": "This email account is already configured",
+      "reauth_successful": "Reauthentication was successful",
+      "reconfigure_successful": "Reconfiguration was successful"
     }
   },
   "options": {
@@ -33,6 +67,12 @@
           "folder": "Email folder to monitor",
           "scan_interval": "Scan interval (minutes)",
           "max_messages": "Maximum messages to keep"
+        },
+        "data_description": {
+          "days_old": "How many days of mail to look through for bills.",
+          "folder": "The IMAP folder or label the bill emails land in.",
+          "scan_interval": "How often to check the mailbox for new bills, 5 to 1440 minutes.",
+          "max_messages": "Most bills kept in the sensor, newest first."
         }
       }
     }
@@ -40,8 +80,28 @@
   "entity": {
     "sensor": {
       "utility_bills": {
-        "name": "Utility bill summary"
+        "name": "Utility bills"
       }
+    }
+  },
+  "exceptions": {
+    "invalid_auth": {
+      "message": "The mail server rejected the login for {email}."
+    },
+    "cannot_connect": {
+      "message": "Could not reach the mail server."
+    },
+    "folder_not_found": {
+      "message": "The mail folder {folder} could not be opened."
+    },
+    "update_failed": {
+      "message": "Unable to refresh utility bills."
+    }
+  },
+  "issues": {
+    "folder_not_found": {
+      "title": "Mail folder {folder} not found",
+      "description": "Utilities Email Tracker couldn't open the folder {folder} in {email}, so no bills are being read. Open the integration's options, set Email folder to monitor to a folder that exists (for Gmail, a label like INBOX or Bills) and save."
     }
   }
 }

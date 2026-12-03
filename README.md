@@ -36,6 +36,10 @@ as a sensor with detailed attributes.
 
 ## Installation
 
+Needs Home Assistant 2025.8 or newer. aioimaplib is required as
+`>=2.0.1`, so it uses whatever version Home Assistant's built-in IMAP
+integration already installed instead of fighting over it.
+
 ### HACS (recommended)
 
 1. Open HACS in Home Assistant.
@@ -62,11 +66,28 @@ Add Integration → Utilities Email Tracker**.
 | Folder           | `INBOX`          | Mailbox/folder to scan.                                            |
 | Days old         | `30`             | Lookback window for messages.                                      |
 | Scan interval    | `30` minutes     | How often the coordinator polls.                                   |
-| Max messages     | `100`            | Upper bound per poll to avoid expensive scans.                     |
+| Max messages     | `100`            | Most bills kept on the sensor, newest first. Every message in the window is still downloaded. |
+
+The setup form asks for Email, Password, IMAP server, IMAP port, Use SSL and
+Days old. Folder, Days old, Scan interval and Max messages are options you
+change later (see below). Max messages caps how many bills the sensor keeps,
+newest first. Every message in the `Days old` window is still downloaded and
+parsed.
 
 > **Gmail tip:** create an [app password](https://support.google.com/accounts/answer/185833)
 > rather than using your account password, and confirm IMAP is enabled in
 > Gmail settings.
+
+### Changing settings later
+
+- **Options** (Days old, Folder, Scan interval, Max messages): open the
+  integration and click **Configure**. Saving reloads the integration.
+- **Server settings** (IMAP server, port, SSL): click the three dots on the
+  integration entry and pick **Reconfigure**. The connection is tested before
+  anything is saved.
+- **Password:** when the mail server starts rejecting the password, Home
+  Assistant shows a **Reauthenticate** prompt for the entry. Enter the new
+  (app) password there, no need to remove and re-add the account.
 
 ## UI card
 
@@ -86,6 +107,81 @@ The integration creates one sensor per configured account:
   - `summary` — aggregate totals and per-provider rollups
   - `count` — same as the state
   - `last_update` — ISO timestamp of the last successful poll
+
+## How data updates
+
+Every scan interval (30 minutes unless you change it in the options, anywhere
+from 5 to 1440) the integration logs in over IMAP, opens the configured
+folder read-only, searches for messages from the last `Days old` days, downloads them
+without touching their read state and runs every parser over each one. The whole lookback window
+is re-read on each poll, so a bill stays on the sensor until its email ages
+out of the window. Nothing is ever marked read, moved or deleted.
+
+To refresh sooner, call `homeassistant.update_entity` on the sensor. To poll
+on your own schedule instead, open the entry's three-dot menu, pick **System
+options**, turn off **Enable polling for updates**, and call
+`homeassistant.update_entity` from an automation with whatever time pattern
+you want.
+
+If the server can't be reached the sensor goes unavailable and comes back on
+the next successful poll, with one log line each way.
+
+## Use cases
+
+- See every upcoming utility bill and its due date in one card instead of
+  digging through email.
+- Get a phone notification when a bill is overdue or due in the next few days.
+- Track the total owed across providers this month on a dashboard.
+
+## Examples
+
+Notify when any bill is overdue:
+
+```yaml
+automation:
+  - alias: "Utility bill overdue"
+    triggers:
+      - trigger: template
+        value_template: >
+          {{ state_attr('sensor.you_example_com_utility_bills', 'summary')
+             .overdue_count | default(0) > 0 }}
+    actions:
+      - action: notify.notify
+        data:
+          title: "Bill overdue"
+          message: >
+            {{ state_attr('sensor.you_example_com_utility_bills', 'summary')
+               .overdue_count }} utility bill(s) are past due.
+```
+
+Show the total due and the next due date in a Markdown card:
+
+```yaml
+type: markdown
+content: >
+  {% set s = state_attr('sensor.you_example_com_utility_bills', 'summary') %}
+  **Total due:** {{ s.total_amount_due }}
+  **Next due:** {{ s.next_due_date or 'nothing due' }}
+```
+
+Swap `sensor.you_example_com_utility_bills` for your own entity id.
+
+## Known limitations
+
+- Only the bundled providers are recognized. Bills from anyone else are
+  ignored until a parser is added for them.
+- Parsers match the text of the provider's email, so a redesigned email can
+  stop a provider from parsing until the parser is updated.
+- Login is username + password only. Servers that only allow OAuth logins
+  (Microsoft 365 / Exchange Online, for example) won't work.
+- `total_amount_due` adds up the numbers from every provider, so it mixes
+  currencies if your bills are in more than one.
+- Password-protected or malformed PDF attachments are skipped, and only the
+  first 3 PDFs / 5 MB / 10 pages of an email are read.
+- With Use SSL on, the server's certificate is checked against Home
+  Assistant's certifi CA bundle, not the system trust store. A self-hosted
+  mail server whose CA is only in the system store fails the connection, and
+  there's no option to skip the check.
 
 ## Adding a new provider parser
 
@@ -126,6 +222,27 @@ already swallows parser exceptions.
     logs:
       custom_components.utilities_email_tracker: debug
   ```
+- **"Mail folder not found" repair:** the folder set in the options doesn't
+  exist on the server. Fix the name under **Configure** (for Gmail, use the
+  label name).
+- **Reauthenticate prompt:** the server rejected the saved password. Enter a
+  new app password in the prompt.
+- **Can't connect after turning Use SSL off:** a lot of servers won't take a
+  password without TLS. Turn Use SSL back on under **Reconfigure**.
+- **Reporting a parser bug:** download the diagnostics from the integration's
+  three-dot menu and attach them to the issue. Credentials, account numbers,
+  names, addresses and email subjects are redacted.
+
+## Removal
+
+1. Go to **Settings → Devices & Services**, open **Utilities Email Tracker**,
+   and delete each account entry from its three-dot menu.
+2. If you installed through HACS, remove the integration in HACS. For a manual
+   install, delete `config/custom_components/utilities_email_tracker/`.
+3. Restart Home Assistant.
+
+Removing the integration doesn't touch your mailbox. Revoke the app password
+in your email account if you made one just for this.
 
 ## Contributing
 

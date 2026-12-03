@@ -1,0 +1,181 @@
+# manifest.json declares no tier. dependency-transparency (bronze) is todo
+# until aioimaplib is built and published from CI, and every other rule up
+# to platinum is done or exempt.
+rules:
+  # Bronze
+  action-setup:
+    status: exempt
+    comment: The integration doesn't register any service actions.
+  appropriate-polling:
+    status: done
+    comment: >
+      Polls every 30 minutes by default, which is plenty for bill emails that
+      show up a few times a month. The Scan interval option (5 to 1440 minutes)
+      lets people change it. The rule asks for a default interval that serves
+      most users and doesn't rule out a user-set one.
+  brands:
+    status: done
+    comment: Icon ships in the local brand/ folder, which Home Assistant serves from 2026.3. On 2025.8 through 2026.2 the integration shows no icon.
+  common-modules: done
+  config-flow-test-coverage: done
+  config-flow:
+    status: done
+    comment: >
+      Data holds only what's needed to connect (address, password, server,
+      port, SSL). Days old, Folder, Scan interval and Max messages are
+      options. The setup form still asks for Days old and stores it in the
+      options. Entries made before this keep days_old and folder in data,
+      which is only read as a fallback for days_old.
+  dependency-transparency:
+    status: todo
+    comment: >
+      Checked 2026-12-03 against PyPI's JSON and integrity APIs and the
+      upstream GitHub repos. aioimaplib 2.0.3 (GPL-3.0-only, on PyPI, tag
+      2.0.3 in iroco-co/aioimaplib) is the one that fails. The repo's only
+      workflow is tests.yaml, which never builds or uploads, PyPI has no
+      provenance for either 2.0.3 file, and 2.0.3 is the newest release, so
+      there's no pin to move to. 2.0.1, the version Home Assistant 2025.8 to
+      2026.10 ship and the manifest's floor, is the same (tag 2.0.1, no PyPI
+      provenance for either file). Core's imap integration has this rule as todo
+      for the same library. mail-parser 4.13.0 (Apache-2.0, tag 4.13.0) is
+      uploaded by the "Publish to PyPI" step of main.yml on the tag push (run
+      46764794622, finished a few seconds after the files landed on PyPI),
+      with a token, so there are no PyPI attestations. pypdf 6.14.2
+      (BSD-3-Clause, tag 6.14.2) has PyPI provenance from py-pdf/pypdf's
+      publish-to-pypi.yaml for both files. Done once aioimaplib publishes from
+      CI.
+  docs-actions:
+    status: exempt
+    comment: The integration doesn't register any service actions.
+  docs-conditions:
+    status: exempt
+    comment: The integration doesn't provide any conditions.
+  docs-high-level-description: done
+  docs-installation-instructions: done
+  docs-removal-instructions: done
+  docs-triggers:
+    status: exempt
+    comment: The integration doesn't provide any triggers.
+  entity-event-setup:
+    status: exempt
+    comment: >
+      The only entity is a coordinator entity. It doesn't subscribe to any
+      events of its own.
+  entity-unique-id: done
+  has-entity-name: done
+  runtime-data: done
+  test-before-configure: done
+  test-before-setup: done
+  unique-config-entry: done
+
+  # Silver
+  action-exceptions:
+    status: exempt
+    comment: The integration doesn't register any service actions.
+  config-entry-unloading: done
+  docs-configuration-parameters: done
+  docs-installation-parameters: done
+  entity-unavailable: done
+  integration-owner: done
+  log-when-unavailable: done
+  parallel-updates: done
+  reauthentication-flow:
+    status: done
+    comment: >
+      A NO to LOGIN starts reauth. A login that fails because the
+      connection dropped, the server answered BAD, or the NO came with
+      [UNAVAILABLE], [SERVERBUG], [INUSE], [LIMIT] or [PRIVACYREQUIRED] is
+      retried on the next poll instead, since a new password can't fix any of
+      those.
+  test-coverage:
+    status: done
+    comment: >
+      Most tests mock aioimaplib. tests/ha/test_imap_server.py also runs the
+      real client against a scripted IMAP server on 127.0.0.1, so the shape
+      of its SEARCH and FETCH responses and the connection cleanup are
+      covered too.
+
+  # Gold
+  devices: done
+  diagnostics:
+    status: done
+    comment: >
+      The password, mailbox address, account numbers, customer names,
+      service addresses, senders, subjects and snippets are redacted.
+      Amounts, dates and providers stay so a parser bug can be reported.
+  discovery:
+    status: exempt
+    comment: >
+      A mailbox has no presence on the local network to discover. The user
+      has to supply the address and its credentials.
+  discovery-update-info:
+    status: exempt
+    comment: The integration doesn't use discovery.
+  docs-data-update: done
+  docs-examples: done
+  docs-known-limitations: done
+  docs-supported-devices:
+    status: done
+    comment: >
+      There are no physical devices. The README lists the bill providers that
+      are parsed (Features) and which mail servers work (Known limitations).
+  docs-supported-functions: done
+  docs-troubleshooting: done
+  docs-use-cases: done
+  dynamic-devices:
+    status: exempt
+    comment: >
+      Each config entry has exactly one service device, created at setup.
+      Nothing is discovered later.
+  entity-category:
+    status: done
+    comment: The only entity is the primary bill sensor, so it has no category.
+  entity-device-class:
+    status: done
+    comment: >
+      The rule asks for device classes where possible. The only entity is a
+      count of bills, and no SensorDeviceClass fits a bill count, so it has
+      none.
+  entity-disabled-by-default:
+    status: done
+    comment: The only entity is the primary bill sensor and stays enabled.
+  entity-translations: done
+  exception-translations: done
+  icon-translations: done
+  reconfiguration-flow: done
+  repair-issues:
+    status: done
+    comment: >
+      A configured folder that can't be opened raises a repair issue pointing
+      at the options. It's removed on the next good poll, on unload and when
+      the entry is deleted. A folder the server can't open right now
+      ([UNAVAILABLE], [SERVERBUG], [INUSE], [LIMIT]) is retried without a
+      repair. Bad passwords go through the reauth flow instead.
+  stale-devices:
+    status: exempt
+    comment: >
+      Each config entry has a single fixed device that lives and goes with the
+      config entry.
+
+  # Platinum
+  async-dependency:
+    status: done
+    comment: >
+      IMAP runs on aioimaplib, an asyncio library (the same one core's imap
+      integration uses), and all of the network I/O happens on the event loop.
+      mail-parser and pypdf only parse bytes already in memory and do no I/O,
+      which the rule's exception covers ("its dependencies do not perform any
+      I/O"). That parsing is CPU work, so it runs in one executor job per poll.
+  inject-websession:
+    status: exempt
+    comment: >
+      The integration talks IMAP over a TCP/TLS socket. It makes no HTTP
+      requests, so there is no web session to inject.
+  strict-typing:
+    status: done
+    comment: >
+      The integration passes mypy --strict (uv run mypy, also in CI) and uses
+      the typed UtilitiesEmailTrackerConfigEntry everywhere. aioimaplib 2.0.3
+      and mail-parser 4.13.0 ship no py.typed, so mypy treats them as Any.
+      The rule only recommends a typed library, and mypy --strict passing on
+      this integration's own code is what makes this done.

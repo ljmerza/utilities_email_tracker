@@ -93,3 +93,32 @@ def test_mailparser_roundtrip():
     mail = mailparser.parse_from_bytes(msg.as_bytes())
     assert mail.attachments
     assert BILL_TEXT in extract_pdf_texts(mail.attachments)
+
+
+def test_quoted_printable_payload():
+    import quopri
+
+    attachment = make_attachment(make_pdf_bytes(BILL_TEXT))
+    attachment["content_transfer_encoding"] = "quoted-printable"
+    attachment["payload"] = quopri.encodestring(make_pdf_bytes(BILL_TEXT)).decode("ascii")
+    assert BILL_TEXT in extract_pdf_texts([attachment])
+
+
+def test_unencoded_payload_and_missing_payload():
+    attachment = make_attachment(make_pdf_bytes(BILL_TEXT))
+    attachment["content_transfer_encoding"] = "8bit"
+    attachment["binary"] = False
+    attachment["payload"] = make_pdf_bytes(BILL_TEXT).decode("latin-1")
+    assert BILL_TEXT in extract_pdf_texts([attachment])
+
+    attachment["payload"] = None
+    assert extract_pdf_texts([attachment]) == ""
+
+
+def test_unsupported_encryption_is_skipped(monkeypatch):
+    def refuse(self, password):
+        raise NotImplementedError("unsupported algorithm")
+
+    monkeypatch.setattr(pdf.PdfReader, "decrypt", refuse)
+    attachment = make_attachment(make_encrypted_pdf_bytes(BILL_TEXT))
+    assert extract_pdf_texts([attachment]) == ""

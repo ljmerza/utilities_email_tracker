@@ -64,9 +64,11 @@ electricity + water). Convention, modeled by `parsers/ewa_bahrain.py`:
 
 ## Architecture notes
 
-- `coordinator.py` fetches mail via IMAP in an executor job; PDF attachment
-  text (extracted by `pdf.py` with pypdf) is appended to the email `body`, so
-  parsers never deal with attachments.
+- `coordinator.py` fetches mail with aioimaplib on the event loop (the config
+  flow's connection test uses the same `async_connect`), then parses the raw
+  messages with mail-parser in an executor job since that's CPU work; PDF
+  attachment text (extracted by `pdf.py` with pypdf) is appended to the email
+  `body`, so parsers never deal with attachments.
 - `pdf.py`, `const.py`, and everything under `parsers/` must stay free of
   `homeassistant` imports — `tests/conftest.py` stubs the package so tests run
   without HA installed.
@@ -81,6 +83,15 @@ electricity + water). Convention, modeled by `parsers/ewa_bahrain.py`:
 
 - `uv sync --group dev && uv run pytest tests/` (deps in `pyproject.toml`
   dev group + `uv.lock`; the project is `package = false`).
+- The dev group installs Home Assistant through
+  `pytest-homeassistant-custom-component`, so `tests/ha/` (config flow, setup,
+  diagnostics) runs against the real package. The conftest stub above only
+  kicks in when Home Assistant isn't installed, and `tests/ha/` is skipped then.
+- `uv run mypy` checks the integration with `--strict` (config in
+  `pyproject.toml`); CI runs it too.
+- Rule-by-rule quality scale status lives in
+  `custom_components/utilities_email_tracker/quality_scale.yaml`. Keep it
+  honest when adding features.
 - Fixture PDFs are generated at test time (`tests/pdf_fixtures.py`) — never
   commit binary PDFs or real customer data (bills contain names/addresses;
   redact everything).
@@ -91,7 +102,10 @@ electricity + water). Convention, modeled by `parsers/ewa_bahrain.py`:
 
 ## Releases
 
-- `manifest.json` `requirements` must stay `==`-pinned and alphabetically
-  sorted (hassfest enforces this).
+- `manifest.json` `requirements` stay sorted and `==`-pinned, except for
+  libraries Home Assistant ships in `requirements_all.txt`. aioimaplib is
+  one, so it's a `>=` floor no higher than the version on the `hacs.json`
+  minimum (hassfest rejects an `==` there). Keep the `pyproject.toml` dev
+  group in sync with the manifest.
 - Version bumps are separate commits; the release workflow requires the git
   tag to equal the manifest version.

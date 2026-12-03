@@ -1,16 +1,18 @@
 """Config flow for Utilities Email Tracker integration."""
 from __future__ import annotations
 
+from collections.abc import Mapping
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import voluptuous as vol
-from imapclient import IMAPClient
-from imapclient.exceptions import IMAPClientError
+from aioimaplib import AioImapException
 
-from homeassistant import config_entries
+from homeassistant.config_entries import (
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlowWithReload,
+)
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.data_entry_flow import FlowResult
 from homeassistant.exceptions import HomeAssistantError
 import homeassistant.helpers.config_validation as cv
 
@@ -33,51 +35,78 @@ from .const import (
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_MAX_MESSAGES,
 )
+from .coordinator import (
+    FolderNotFoundError,
+    ImapCommandError,
+    LoginRejectedError,
+    UtilitiesEmailTrackerConfigEntry,
+    async_connect,
+    async_disconnect,
+)
+
+if TYPE_CHECKING:
+    # Home Assistant 2026.9+ validates with probatio and aliases voluptuous
+    # to it at runtime; type against probatio, import voluptuous so older
+    # releases keep working.
+    import probatio as vol
+else:
+    import voluptuous as vol
 
 _LOGGER = logging.getLogger(__name__)
 
 
 async def validate_imap_connection(
-    hass: HomeAssistant, data: dict[str, Any]
+    hass: HomeAssistant, data: Mapping[str, Any], folder: str = DEFAULT_FOLDER
 ) -> dict[str, Any]:
-    """Validate IMAP connection credentials."""
-
-    def _test_connection() -> bool:
-        """Test IMAP connection (blocking)."""
-        try:
-            server = IMAPClient(
-                data[CONF_IMAP_SERVER],
-                port=data[CONF_IMAP_PORT],
-                use_uid=True,
-                ssl=data[CONF_USE_SSL],
-                timeout=10,
-            )
-            server.login(data[CONF_EMAIL], data[CONF_PASSWORD])
-            server.select_folder(data.get(CONF_EMAIL_FOLDER, DEFAULT_FOLDER), readonly=True)
-            server.logout()
-            return True
-        except IMAPClientError as err:
-            _LOGGER.error("IMAP connection error: %s", err)
-            if "authentication" in str(err).lower() or "login" in str(err).lower():
-                raise InvalidAuth from err
-            raise CannotConnect from err
-        except Exception as err:  # pylint: disable=broad-except
-            _LOGGER.error("Unexpected error during IMAP connection: %s", err)
-            raise CannotConnect from err
-
-    await hass.async_add_executor_job(_test_connection)
+    """Validate IMAP connection credentials against the folder that gets polled."""
+    try:
+        client = await async_connect(data, folder)
+    except LoginRejectedError as err:
+        raise InvalidAuth from err
+    except (
+        FolderNotFoundError,
+        ImapCommandError,
+        AioImapException,
+        OSError,
+    ) as err:
+        raise CannotConnect from err
+    await async_disconnect(client)
 
     return {"title": data[CONF_EMAIL]}
 
 
-class UtilitiesEmailTrackerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+async def _async_validate(
+    hass: HomeAssistant, data: Mapping[str, Any], folder: str = DEFAULT_FOLDER
+) -> tuple[dict[str, str], dict[str, Any] | None]:
+    """Run the connection test and map failures to form errors."""
+    errors: dict[str, str] = {}
+    try:
+        info = await validate_imap_connection(hass, data, folder)
+    except CannotConnect:
+        errors["base"] = "cannot_connect"
+    except InvalidAuth:
+        errors["base"] = "invalid_auth"
+    except Exception:  # pylint: disable=broad-except
+        _LOGGER.exception("Unexpected exception")
+        errors["base"] = "unknown"
+    else:
+        return errors, info
+    return errors, None
+
+
+def _polled_folder(entry: UtilitiesEmailTrackerConfigEntry) -> str:
+    """Return the folder the coordinator polls for this entry."""
+    return str(entry.options.get(CONF_EMAIL_FOLDER, DEFAULT_FOLDER))
+
+
+class UtilitiesEmailTrackerConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Utilities Email Tracker."""
 
     VERSION = 1
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Handle the initial step."""
         errors: dict[str, str] = {}
 
@@ -85,23 +114,20 @@ class UtilitiesEmailTrackerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             await self.async_set_unique_id(user_input[CONF_EMAIL].lower())
             self._abort_if_unique_id_configured()
 
-            try:
-                user_input.setdefault(CONF_IMAP_SERVER, DEFAULT_IMAP_SERVER)
-                user_input.setdefault(CONF_IMAP_PORT, DEFAULT_IMAP_PORT)
-                user_input.setdefault(CONF_USE_SSL, DEFAULT_USE_SSL)
-                user_input.setdefault(CONF_EMAIL_FOLDER, DEFAULT_FOLDER)
-                user_input.setdefault(CONF_DAYS_OLD, DEFAULT_DAYS_OLD)
+            user_input.setdefault(CONF_IMAP_SERVER, DEFAULT_IMAP_SERVER)
+            user_input.setdefault(CONF_IMAP_PORT, DEFAULT_IMAP_PORT)
+            user_input.setdefault(CONF_USE_SSL, DEFAULT_USE_SSL)
+            # Days old isn't needed to connect, so it goes in the options with
+            # the folder. Older entries have both in data, which still works.
+            days_old = user_input.pop(CONF_DAYS_OLD, DEFAULT_DAYS_OLD)
 
-                info = await validate_imap_connection(self.hass, user_input)
-            except CannotConnect:
-                errors["base"] = "cannot_connect"
-            except InvalidAuth:
-                errors["base"] = "invalid_auth"
-            except Exception:  # pylint: disable=broad-except
-                _LOGGER.exception("Unexpected exception")
-                errors["base"] = "unknown"
-            else:
-                return self.async_create_entry(title=info["title"], data=user_input)
+            errors, info = await _async_validate(self.hass, user_input)
+            if info is not None:
+                return self.async_create_entry(
+                    title=info["title"],
+                    data=user_input,
+                    options={CONF_DAYS_OLD: days_old},
+                )
 
         data_schema = vol.Schema(
             {
@@ -112,7 +138,7 @@ class UtilitiesEmailTrackerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 ): cv.string,
                 vol.Optional(
                     CONF_IMAP_PORT, default=DEFAULT_IMAP_PORT
-                ): cv.positive_int,
+                ): cv.port,
                 vol.Optional(
                     CONF_USE_SSL, default=DEFAULT_USE_SSL
                 ): cv.boolean,
@@ -126,24 +152,94 @@ class UtilitiesEmailTrackerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             step_id="user", data_schema=data_schema, errors=errors
         )
 
+    async def async_step_reauth(
+        self, entry_data: Mapping[str, Any]
+    ) -> ConfigFlowResult:
+        """Start reauthentication after the mailbox rejected the password."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for a new password and test it."""
+        entry = self._get_reauth_entry()
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            data = {**entry.data, CONF_PASSWORD: user_input[CONF_PASSWORD]}
+            errors, info = await _async_validate(
+                self.hass, data, _polled_folder(entry)
+            )
+            if info is not None:
+                return self.async_update_reload_and_abort(
+                    entry, data_updates={CONF_PASSWORD: user_input[CONF_PASSWORD]}
+                )
+
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=vol.Schema({vol.Required(CONF_PASSWORD): cv.string}),
+            description_placeholders={"email": entry.data[CONF_EMAIL]},
+            errors=errors,
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Change the IMAP server settings of an existing entry."""
+        entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            data = {**entry.data, **user_input}
+            errors, info = await _async_validate(
+                self.hass, data, _polled_folder(entry)
+            )
+            if info is not None:
+                return self.async_update_reload_and_abort(
+                    entry, data_updates=user_input
+                )
+
+        current = {**entry.data, **(user_input or {})}
+        data_schema = vol.Schema(
+            {
+                vol.Required(
+                    CONF_IMAP_SERVER,
+                    default=current.get(CONF_IMAP_SERVER, DEFAULT_IMAP_SERVER),
+                ): cv.string,
+                vol.Required(
+                    CONF_IMAP_PORT,
+                    default=current.get(CONF_IMAP_PORT, DEFAULT_IMAP_PORT),
+                ): cv.port,
+                vol.Required(
+                    CONF_USE_SSL,
+                    default=current.get(CONF_USE_SSL, DEFAULT_USE_SSL),
+                ): cv.boolean,
+            }
+        )
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=data_schema,
+            description_placeholders={"email": entry.data[CONF_EMAIL]},
+            errors=errors,
+        )
+
     @staticmethod
     @callback
     def async_get_options_flow(
-        config_entry: config_entries.ConfigEntry,
+        config_entry: UtilitiesEmailTrackerConfigEntry,
     ) -> UtilitiesEmailTrackerOptionsFlowHandler:
         """Return the options flow handler."""
-        return UtilitiesEmailTrackerOptionsFlowHandler(config_entry)
+        return UtilitiesEmailTrackerOptionsFlowHandler()
 
 
-class UtilitiesEmailTrackerOptionsFlowHandler(config_entries.OptionsFlow):
+class UtilitiesEmailTrackerOptionsFlowHandler(OptionsFlowWithReload):
     """Handle options flow for Utilities Email Tracker."""
-
-    def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
-        self.config_entry = config_entry
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
+        """Manage the scan options."""
         if user_input is not None:
             return self.async_create_entry(title="", data=user_input)
 
