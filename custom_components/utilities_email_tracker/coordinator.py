@@ -30,6 +30,7 @@ from .const import (
     CONF_IMAP_SERVER,
     CONF_MAX_MESSAGES,
     CONF_PASSWORD,
+    CONF_SCAN_INTERVAL,
     CONF_USE_SSL,
     DEFAULT_DAYS_OLD,
     DEFAULT_FOLDER,
@@ -95,12 +96,14 @@ class UtilitiesEmailTrackerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.options = config_entry.options
         self.entry_id = config_entry.entry_id
 
+        scan_interval = self.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
+
         super().__init__(
             hass,
             _LOGGER,
             config_entry=config_entry,
             name=f"{DOMAIN}_{self.config.get(CONF_EMAIL)}",
-            update_interval=timedelta(minutes=DEFAULT_SCAN_INTERVAL),
+            update_interval=timedelta(minutes=scan_interval),
         )
 
     async def _async_update_data(self) -> dict[str, Any]:

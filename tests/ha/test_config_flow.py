@@ -1,6 +1,7 @@
 """Tests for the Utilities Email Tracker config, reauth, reconfigure and options flows."""
 from __future__ import annotations
 
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 from imapclient.exceptions import IMAPClientError, LoginError
@@ -19,6 +20,7 @@ from custom_components.utilities_email_tracker.const import (
     CONF_IMAP_SERVER,
     CONF_MAX_MESSAGES,
     CONF_PASSWORD,
+    CONF_SCAN_INTERVAL,
     CONF_USE_SSL,
     DOMAIN,
 )
@@ -55,7 +57,6 @@ async def test_user_flow_creates_entry(
     assert result["title"] == "Bills@Example.com"
     assert result["data"] == {**USER_INPUT, CONF_EMAIL_FOLDER: "INBOX"}
     assert result["result"].unique_id == "bills@example.com"
-    assert result["result"].minor_version == 2
     # Once to validate, once when the new entry sets up.
     assert mock_imap.login.call_count == 2
     mock_imap.login.assert_called_with("Bills@Example.com", "app-password")
@@ -217,12 +218,14 @@ async def test_options_flow(
     assert schema_defaults == {
         CONF_DAYS_OLD: 30,
         CONF_EMAIL_FOLDER: "INBOX",
+        CONF_SCAN_INTERVAL: 30,
         CONF_MAX_MESSAGES: 100,
     }
 
     new_options = {
         CONF_DAYS_OLD: 60,
         CONF_EMAIL_FOLDER: "Bills",
+        CONF_SCAN_INTERVAL: 15,
         CONF_MAX_MESSAGES: 50,
     }
     result = await hass.config_entries.options.async_configure(
@@ -232,5 +235,6 @@ async def test_options_flow(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert mock_config_entry.options == new_options
+    assert mock_config_entry.runtime_data.update_interval == timedelta(minutes=15)
     # The reload picked the new folder up.
     mock_imap.select_folder.assert_called_with("Bills", readonly=True)

@@ -6,10 +6,10 @@ rules:
   appropriate-polling:
     status: done
     comment: >
-      Polls every 30 minutes, which is plenty for bill emails. The interval
-      used to be an option. Config entry 1.2 drops it and the migration removes
-      the stored value. To poll on your own schedule, turn off polling in the
-      entry's system options and call homeassistant.update_entity.
+      Polls every 30 minutes by default, which is plenty for bill emails that
+      show up a few times a month. The Scan interval option (5 to 1440 minutes)
+      lets people change it. The rule asks for a default interval that serves
+      most users and doesn't rule out a user-set one.
   brands: done
   common-modules: done
   config-flow-test-coverage: done

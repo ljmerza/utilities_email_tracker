@@ -11,7 +11,6 @@ CONF_IMAP_PORT = "imap_port"
 CONF_EMAIL_FOLDER = "folder"
 CONF_USE_SSL = "use_ssl"
 CONF_DAYS_OLD = "days_old"
-# No longer an option since config entry 1.2; kept so the migration can drop it.
 CONF_SCAN_INTERVAL = "scan_interval"
 CONF_MAX_MESSAGES = "max_messages"
 

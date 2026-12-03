@@ -26,12 +26,14 @@ from .const import (
     CONF_USE_SSL,
     CONF_EMAIL_FOLDER,
     CONF_DAYS_OLD,
+    CONF_SCAN_INTERVAL,
     CONF_MAX_MESSAGES,
     DEFAULT_IMAP_SERVER,
     DEFAULT_IMAP_PORT,
     DEFAULT_USE_SSL,
     DEFAULT_FOLDER,
     DEFAULT_DAYS_OLD,
+    DEFAULT_SCAN_INTERVAL,
     DEFAULT_MAX_MESSAGES,
     IMAP_TIMEOUT,
 )
@@ -102,8 +104,6 @@ class UtilitiesEmailTrackerConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Utilities Email Tracker."""
 
     VERSION = 1
-    # 1.2: the scan_interval option was dropped (see async_migrate_entry).
-    MINOR_VERSION = 2
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -251,6 +251,10 @@ class UtilitiesEmailTrackerOptionsFlowHandler(OptionsFlowWithReload):
                     CONF_EMAIL_FOLDER,
                     default=options.get(CONF_EMAIL_FOLDER, DEFAULT_FOLDER),
                 ): cv.string,
+                vol.Optional(
+                    CONF_SCAN_INTERVAL,
+                    default=options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL),
+                ): vol.All(cv.positive_int, vol.Range(min=5, max=1440)),
                 vol.Optional(
                     CONF_MAX_MESSAGES,
                     default=options.get(CONF_MAX_MESSAGES, DEFAULT_MAX_MESSAGES),

@@ -43,8 +43,6 @@ def mock_config_entry() -> MockConfigEntry:
         title=ENTRY_DATA[CONF_EMAIL],
         unique_id=ENTRY_DATA[CONF_EMAIL].lower(),
         data=dict(ENTRY_DATA),
-        version=1,
-        minor_version=2,
     )
 
 

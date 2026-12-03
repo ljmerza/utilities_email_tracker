@@ -65,13 +65,10 @@ Add Integration → Utilities Email Tracker**.
 | Max messages     | `100`            | Upper bound per poll to avoid expensive scans.                     |
 
 The setup form asks for Email, Password, IMAP server, IMAP port, Use SSL and
-Days old. Folder, Days old and Max messages are options you change later (see
-below). Max messages caps how many bills the sensor keeps, newest first. Every
-message in the `Days old` window is still downloaded and parsed.
-
-Scan interval isn't a setting anymore. The integration polls every 30
-minutes, and updating drops any interval you set before. See
-[How data updates](#how-data-updates) to poll on your own schedule.
+Days old. Folder, Days old, Scan interval and Max messages are options you
+change later (see below). Max messages caps how many bills the sensor keeps,
+newest first. Every message in the `Days old` window is still downloaded and
+parsed.
 
 > **Gmail tip:** create an [app password](https://support.google.com/accounts/answer/185833)
 > rather than using your account password, and confirm IMAP is enabled in
@@ -79,7 +76,7 @@ minutes, and updating drops any interval you set before. See
 
 ### Changing settings later
 
-- **Options** (Days old, Folder, Max messages): open the
+- **Options** (Days old, Folder, Scan interval, Max messages): open the
   integration and click **Configure**. Saving reloads the integration.
 - **Server settings** (IMAP server, port, SSL): click the three dots on the
   integration entry and pick **Reconfigure**. The connection is tested before
@@ -109,7 +106,8 @@ The integration creates one sensor per configured account:
 
 ## How data updates
 
-Every 30 minutes the integration logs in over IMAP, opens the configured
+Every scan interval (30 minutes unless you change it in the options, anywhere
+from 5 to 1440) the integration logs in over IMAP, opens the configured
 folder read-only, searches for messages from the last `Days old` days,
 downloads them and runs every parser over each one. The whole lookback window
 is re-read on each poll, so a bill stays on the sensor until its email ages

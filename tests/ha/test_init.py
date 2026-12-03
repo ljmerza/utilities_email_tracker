@@ -514,7 +514,6 @@ async def test_unload_deletes_repair(
         unique_id="bills@example.com",
         data={"email": "Bills@Example.com", "password": "app-password"},
         options={CONF_EMAIL_FOLDER: "Bills"},
-        minor_version=2,
     )
     await setup_entry(hass, entry)
     assert entry.state is ConfigEntryState.LOADED
@@ -531,26 +530,25 @@ async def test_unload_deletes_repair(
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
 
 
-async def test_migrate_drops_scan_interval(
+async def test_scan_interval_option(
     hass: HomeAssistant,
     mock_imap: MagicMock,
+    mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Entries from before 1.2 lose the scan_interval option and keep the rest."""
+    """Polling defaults to 30 minutes and follows the scan interval option."""
+    await setup_entry(hass, mock_config_entry)
+    assert mock_config_entry.runtime_data.update_interval == timedelta(minutes=30)
+
     entry = MockConfigEntry(
         domain=DOMAIN,
-        unique_id="bills@example.com",
-        data={"email": "Bills@Example.com", "password": "app-password"},
-        options={CONF_SCAN_INTERVAL: 5, CONF_DAYS_OLD: 60, CONF_MAX_MESSAGES: 20},
-        version=1,
-        minor_version=1,
+        unique_id="other@example.com",
+        data={"email": "Other@Example.com", "password": "app-password"},
+        options={CONF_SCAN_INTERVAL: 5, CONF_DAYS_OLD: 60},
     )
     await setup_entry(hass, entry)
-
     assert entry.state is ConfigEntryState.LOADED
-    assert entry.version == 1
-    assert entry.minor_version == 2
-    assert entry.options == {CONF_DAYS_OLD: 60, CONF_MAX_MESSAGES: 20}
-    assert entry.runtime_data.update_interval == timedelta(minutes=30)
+    assert entry.options == {CONF_SCAN_INTERVAL: 5, CONF_DAYS_OLD: 60}
+    assert entry.runtime_data.update_interval == timedelta(minutes=5)
 
 
 async def test_remove_entry_deletes_repair(

@@ -65,11 +65,13 @@
         "data": {
           "days_old": "Days to scan (how far back to check emails)",
           "folder": "Email folder to monitor",
+          "scan_interval": "Scan interval (minutes)",
           "max_messages": "Maximum messages to keep"
         },
         "data_description": {
           "days_old": "How many days of mail to look through for bills.",
           "folder": "The IMAP folder or label the bill emails land in.",
+          "scan_interval": "How often to check the mailbox for new bills, 5 to 1440 minutes.",
           "max_messages": "Most bills kept in the sensor, newest first."
         }
       }
