@@ -64,9 +64,11 @@ electricity + water). Convention, modeled by `parsers/ewa_bahrain.py`:
 
 ## Architecture notes
 
-- `coordinator.py` fetches mail via IMAP in an executor job; PDF attachment
-  text (extracted by `pdf.py` with pypdf) is appended to the email `body`, so
-  parsers never deal with attachments.
+- `coordinator.py` fetches mail with aioimaplib on the event loop (the config
+  flow's connection test uses the same `async_connect`), then parses the raw
+  messages with mail-parser in an executor job since that's CPU work; PDF
+  attachment text (extracted by `pdf.py` with pypdf) is appended to the email
+  `body`, so parsers never deal with attachments.
 - `pdf.py`, `const.py`, and everything under `parsers/` must stay free of
   `homeassistant` imports — `tests/conftest.py` stubs the package so tests run
   without HA installed.

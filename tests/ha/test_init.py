@@ -1,13 +1,13 @@
 """Tests for setup, polling, errors and repairs of Utilities Email Tracker."""
 from __future__ import annotations
 
-from collections.abc import Callable
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from email.message import EmailMessage
 from typing import Any
 from unittest.mock import MagicMock, patch
 
-from imapclient.exceptions import IMAPClientAbortError, IMAPClientError, LoginError
+from aioimaplib import AUTH, AioImapException, Response
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -33,10 +33,14 @@ from custom_components.utilities_email_tracker.coordinator import (
     _format_date,
     _min_iso_date,
     _parse_from,
+    encode_folder,
+    imap_date,
     is_rejected_login,
+    parse_fetch_response,
 )
 
 from ..pdf_fixtures import make_pdf_bytes
+from .conftest import fetch_response, reset_imap, search_response
 
 ENTITY_ID = "sensor.bills_example_com_utility_bills"
 FOLDER_ISSUE = "folder_not_found_{}"
@@ -80,10 +84,10 @@ DUKE_BODY = (
 )
 
 
-def serve(mock_imap: MagicMock, messages: dict[int, dict[bytes, Any]]) -> None:
-    """Make the mocked mailbox return these messages."""
-    mock_imap.search.return_value = list(messages)
-    mock_imap.fetch.return_value = messages
+def serve(mock_imap: MagicMock, messages: dict[int, bytes | None]) -> None:
+    """Make the mocked mailbox return these messages, keyed by UID."""
+    mock_imap.uid_search.return_value = search_response(list(messages))
+    mock_imap.uid.return_value = fetch_response(messages)
 
 
 async def setup_entry(hass: HomeAssistant, entry: MockConfigEntry) -> None:
@@ -100,7 +104,7 @@ async def test_setup_and_unload(
     entity_registry: er.EntityRegistry,
 ) -> None:
     """A Duke bill becomes the sensor state and attributes."""
-    serve(mock_imap, {11: {b"RFC822": make_message(DUKE_BODY)}})
+    serve(mock_imap, {11: make_message(DUKE_BODY)})
     await setup_entry(hass, mock_config_entry)
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
@@ -180,29 +184,23 @@ async def test_message_parsing_edge_cases(
     serve(
         mock_imap,
         {
-            1: {
-                b"RFC822": make_message(
+            1: make_message(
                     "plain text only",
                     html=f"<p>{DUKE_BODY}</p>",
                     message_id="<html@example.com>",
-                )
-            },
-            2: {
-                b"RFC822": make_message(
+                ),
+            2: make_message(
                     "See the attached bill.",
                     message_id="<pdf@example.com>",
                     pdf_text=DUKE_BODY,
                     date=None,
-                )
-            },
-            3: {b"FLAGS": ()},
-            4: {b"RFC822": make_message("Nothing to see", message_id=None)},
-            5: {
-                b"RFC822": make_message(
+                ),
+            3: None,
+            4: make_message("Nothing to see", message_id=None),
+            5: make_message(
                     "Duke Energy Amount Due: $10.00 Due Date: January 2, 2020",
                     message_id="<late@example.com>",
-                )
-            },
+                ),
         },
     )
     await setup_entry(hass, mock_config_entry)
@@ -241,7 +239,7 @@ async def test_unparseable_message_is_skipped(
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """A message mail-parser chokes on doesn't fail the whole poll."""
-    serve(mock_imap, {1: {b"RFC822": b"broken"}, 2: {b"RFC822": make_message(DUKE_BODY)}})
+    serve(mock_imap, {1: b"broken", 2: make_message(DUKE_BODY)})
     real_parse = __import__("mailparser").parse_from_bytes
 
     def flaky_parse(raw: bytes) -> Any:
@@ -275,13 +273,11 @@ async def test_dedupe_and_max_messages(
         options={CONF_MAX_MESSAGES: 2},
     )
     messages = {
-        uid: {
-            b"RFC822": make_message(
-                DUKE_BODY,
-                message_id=f"<{uid}@example.com>" if uid != 4 else "<1@example.com>",
-                date=f"Mon, 0{uid} Nov 2026 10:00:00 +0000",
-            )
-        }
+        uid: make_message(
+            DUKE_BODY,
+            message_id=f"<{uid}@example.com>" if uid != 4 else "<1@example.com>",
+            date=f"Mon, 0{uid} Nov 2026 10:00:00 +0000",
+        )
         for uid in (1, 2, 3, 4)
     }
     serve(mock_imap, messages)
@@ -295,7 +291,7 @@ async def test_dedupe_and_max_messages(
         "<2@example.com>",
     ]
     assert state.attributes["summary"]["total_amount_due"] == 246.9
-    mock_imap.select_folder.assert_called_with("INBOX", readonly=True)
+    mock_imap.select.assert_called_with('"INBOX"')
 
 
 async def test_empty_mailbox(
@@ -311,36 +307,25 @@ async def test_empty_mailbox(
     assert state.state == "0"
     assert state.attributes["bills"] == []
     assert state.attributes["summary"]["total_amount_due"] == 0.0
-    mock_imap.fetch.assert_not_called()
-
-
-def login_error_from_abort() -> LoginError:
-    """Build the LoginError imapclient raises when the socket drops mid-LOGIN."""
-    try:
-        try:
-            raise IMAPClientAbortError("command: LOGIN => socket error: EOF")
-        except IMAPClientAbortError as err:
-            raise LoginError(str(err))  # what imapclient's login() does
-    except LoginError as err:
-        return err
+    mock_imap.uid.assert_not_called()
 
 
 @pytest.mark.parametrize(
-    "message",
+    "status",
     [
-        "b'[AUTHENTICATIONFAILED] Invalid credentials (Failure)'",
-        "b'[ALERT] Application-specific password required'",
-        "b'LOGIN failed.'",
+        b"[AUTHENTICATIONFAILED] Invalid credentials (Failure)",
+        b"[ALERT] Application-specific password required",
+        b"LOGIN failed.",
     ],
 )
 async def test_auth_failure_starts_reauth(
     hass: HomeAssistant,
     mock_imap: MagicMock,
     mock_config_entry: MockConfigEntry,
-    message: str,
+    status: bytes,
 ) -> None:
     """A rejected login at setup puts the entry in reauth."""
-    mock_imap.login.side_effect = LoginError(message)
+    mock_imap.login.return_value = Response("NO", [status])
     await setup_entry(hass, mock_config_entry)
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
@@ -348,25 +333,28 @@ async def test_auth_failure_starts_reauth(
     assert len(flows) == 1
     assert flows[0]["context"]["source"] == SOURCE_REAUTH
     assert flows[0]["context"]["entry_id"] == mock_config_entry.entry_id
+    mock_imap.select.assert_not_called()
+    mock_imap.protocol.transport.close.assert_called()
 
 
 @pytest.mark.parametrize(
-    "make_error",
+    "failure",
     [
-        lambda: LoginError("b'[UNAVAILABLE] Temporary authentication failure'"),
-        lambda: LoginError("b'[SERVERBUG] Internal error occurred'"),
-        login_error_from_abort,
+        {"return_value": Response("NO", [b"[UNAVAILABLE] Temporary authentication failure"])},
+        {"return_value": Response("NO", [b"[SERVERBUG] Internal error occurred"])},
+        # A connection that drops during LOGIN never answers, so it times out.
+        {"side_effect": TimeoutError()},
     ],
-    ids=["unavailable", "serverbug", "aborted"],
+    ids=["unavailable", "serverbug", "dropped"],
 )
 async def test_temporary_login_failure_retries_setup(
     hass: HomeAssistant,
     mock_imap: MagicMock,
     mock_config_entry: MockConfigEntry,
-    make_error: Callable[[], LoginError],
+    failure: dict[str, Any],
 ) -> None:
     """A login that fails on the server's side retries instead of reauth."""
-    mock_imap.login.side_effect = make_error()
+    mock_imap.login.configure_mock(**failure)
     await setup_entry(hass, mock_config_entry)
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
@@ -379,11 +367,11 @@ async def test_temporary_login_failure_keeps_polling(
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """A temporary login failure after setup marks the sensor unavailable only."""
-    serve(mock_imap, {1: {b"RFC822": make_message(DUKE_BODY)}})
+    serve(mock_imap, {1: make_message(DUKE_BODY)})
     await setup_entry(hass, mock_config_entry)
     coordinator = mock_config_entry.runtime_data
 
-    mock_imap.login.side_effect = LoginError("b'[UNAVAILABLE] Try again later'")
+    mock_imap.login.return_value = Response("NO", [b"[UNAVAILABLE] Try again later"])
     await coordinator.async_refresh()
     await hass.async_block_till_done()
 
@@ -393,7 +381,7 @@ async def test_temporary_login_failure_keeps_polling(
     assert hass.config_entries.flow.async_progress() == []
     assert str(coordinator.last_exception) == "Could not reach the mail server"
 
-    mock_imap.login.side_effect = None
+    reset_imap(mock_imap, "login")
     await coordinator.async_refresh()
     await hass.async_block_till_done()
     state = hass.states.get(ENTITY_ID)
@@ -402,51 +390,87 @@ async def test_temporary_login_failure_keeps_polling(
 
 
 def test_is_rejected_login() -> None:
-    assert is_rejected_login(LoginError("b'[AUTHENTICATIONFAILED] nope'"))
-    assert is_rejected_login(LoginError("b'[AUTHORIZATIONFAILED] nope'"))
-    assert is_rejected_login(LoginError("b'Invalid login'"))
-    assert not is_rejected_login(LoginError("b'[UNAVAILABLE] later'"))
-    assert not is_rejected_login(LoginError("b'[INUSE] later'"))
-    assert not is_rejected_login(LoginError("b'[LIMIT] too many'"))
-    assert not is_rejected_login(login_error_from_abort())
+    def no(*lines: bytes) -> Response:
+        return Response("NO", list(lines))
+
+    assert is_rejected_login(no(b"[AUTHENTICATIONFAILED] nope"))
+    assert is_rejected_login(no(b"[AUTHORIZATIONFAILED] nope"))
+    assert is_rejected_login(no(b"Invalid login"))
+    assert is_rejected_login(no())
+    assert not is_rejected_login(no(b"[UNAVAILABLE] later"))
+    assert not is_rejected_login(no(b"[INUSE] later"))
+    assert not is_rejected_login(no(b"[LIMIT] too many"))
+    # Only the tagged status line (the last one) counts.
+    assert not is_rejected_login(no(b"[ALERT] Heads up", b"[UNAVAILABLE] later"))
 
 
 @pytest.mark.parametrize(
-    "side_effect",
-    [OSError("timed out"), IMAPClientError("BYE"), RuntimeError("surprise")],
+    ("method", "failure"),
+    [
+        ("uid_search", {"side_effect": OSError("timed out")}),
+        ("uid_search", {"side_effect": AioImapException("command SEARCH illegal")}),
+        ("uid_search", {"return_value": Response("BAD", [b"Could not parse command"])}),
+        ("uid", {"return_value": Response("NO", [b"[UNAVAILABLE] Try later"])}),
+        ("uid_search", {"side_effect": RuntimeError("surprise")}),
+    ],
 )
 async def test_connection_failure_retries_setup(
     hass: HomeAssistant,
     mock_imap: MagicMock,
     mock_config_entry: MockConfigEntry,
-    side_effect: Exception,
+    method: str,
+    failure: dict[str, Any],
 ) -> None:
-    """Temporary failures leave the entry retrying."""
-    mock_imap.search.side_effect = side_effect
+    """Temporary failures leave the entry retrying and still log out."""
+    serve(mock_imap, {1: make_message(DUKE_BODY)})
+    getattr(mock_imap, method).configure_mock(**failure)
     await setup_entry(hass, mock_config_entry)
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    mock_imap.logout.assert_called()
 
 
 async def test_unreachable_server_retries_setup(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+    hass: HomeAssistant, mock_imap: MagicMock, mock_config_entry: MockConfigEntry
 ) -> None:
     """A server that refuses the connection leaves the entry retrying."""
-    with patch(
-        "custom_components.utilities_email_tracker.coordinator.IMAPClient",
-        side_effect=OSError("connection refused"),
-    ):
-        await setup_entry(hass, mock_config_entry)
+    mock_imap.wait_hello_from_server.side_effect = ConnectionRefusedError(
+        "connection refused"
+    )
+    # The connection never opened, so there's no transport to close.
+    mock_imap.protocol.transport = None
+    mock_imap.logout.side_effect = AioImapException("command LOGOUT illegal")
+    await setup_entry(hass, mock_config_entry)
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    mock_imap.login.assert_not_called()
 
 
-async def test_aborted_select_is_not_a_missing_folder(
+async def test_preauthenticated_connection_skips_login(
+    hass: HomeAssistant,
+    mock_imap: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A server that greets with PREAUTH goes straight to selecting the folder."""
+
+    async def preauth() -> None:
+        mock_imap.protocol.state = AUTH
+
+    mock_imap.wait_hello_from_server.side_effect = preauth
+    serve(mock_imap, {1: make_message(DUKE_BODY)})
+    await setup_entry(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    mock_imap.login.assert_not_called()
+    mock_imap.select.assert_called_with('"INBOX"')
+
+
+async def test_dropped_select_is_not_a_missing_folder(
     hass: HomeAssistant,
     mock_imap: MagicMock,
     mock_config_entry: MockConfigEntry,
     issue_registry: ir.IssueRegistry,
 ) -> None:
-    """A dropped connection during SELECT doesn't raise the folder repair."""
-    mock_imap.select_folder.side_effect = IMAPClientAbortError("socket closed")
+    """A connection that drops during SELECT doesn't raise the folder repair."""
+    mock_imap.select.side_effect = TimeoutError()
     await setup_entry(hass, mock_config_entry)
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
@@ -467,13 +491,14 @@ async def test_missing_folder_raises_and_clears_repair(
         data={"email": "Bills@Example.com", "password": "app-password"},
         options={CONF_EMAIL_FOLDER: "Bills"},
     )
-    serve(mock_imap, {1: {b"RFC822": make_message(DUKE_BODY)}})
+    serve(mock_imap, {1: make_message(DUKE_BODY)})
     await setup_entry(hass, entry)
     assert entry.state is ConfigEntryState.LOADED
+    mock_imap.select.assert_called_with('"Bills"')
 
     issue_id = FOLDER_ISSUE.format(entry.entry_id)
-    mock_imap.select_folder.side_effect = IMAPClientError(
-        "select failed: [NONEXISTENT] Unknown Mailbox: Bills"
+    mock_imap.select.return_value = Response(
+        "NO", [b"[NONEXISTENT] Unknown Mailbox: Bills (Failure)"]
     )
     await entry.runtime_data.async_refresh()
     await hass.async_block_till_done()
@@ -493,7 +518,7 @@ async def test_missing_folder_raises_and_clears_repair(
         "The mail folder Bills could not be opened"
     )
 
-    mock_imap.select_folder.side_effect = None
+    reset_imap(mock_imap, "select")
     await entry.runtime_data.async_refresh()
     await hass.async_block_till_done()
 
@@ -518,7 +543,7 @@ async def test_unload_deletes_repair(
     await setup_entry(hass, entry)
     assert entry.state is ConfigEntryState.LOADED
 
-    mock_imap.select_folder.side_effect = IMAPClientError("[NONEXISTENT]")
+    mock_imap.select.return_value = Response("NO", [b"[NONEXISTENT] Unknown Mailbox"])
     await entry.runtime_data.async_refresh()
     await hass.async_block_till_done()
     issue_id = FOLDER_ISSUE.format(entry.entry_id)
@@ -558,7 +583,7 @@ async def test_remove_entry_deletes_repair(
     issue_registry: ir.IssueRegistry,
 ) -> None:
     """Deleting the entry takes its repair issue with it."""
-    mock_imap.select_folder.side_effect = IMAPClientError("[NONEXISTENT]")
+    mock_imap.select.return_value = Response("NO", [b"[NONEXISTENT] Unknown Mailbox"])
     await setup_entry(hass, mock_config_entry)
     issue_id = FOLDER_ISSUE.format(mock_config_entry.entry_id)
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
@@ -574,10 +599,11 @@ async def test_logout_failure_is_ignored(
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """A server that drops the connection on LOGOUT doesn't fail the poll."""
-    mock_imap.logout.side_effect = IMAPClientAbortError("bye")
-    serve(mock_imap, {1: {b"RFC822": make_message(DUKE_BODY)}})
+    mock_imap.logout.side_effect = AioImapException("connection lost")
+    serve(mock_imap, {1: make_message(DUKE_BODY)})
     await setup_entry(hass, mock_config_entry)
     assert mock_config_entry.state is ConfigEntryState.LOADED
+    mock_imap.protocol.transport.close.assert_called()
 
 
 def test_parse_from() -> None:
@@ -607,3 +633,56 @@ def test_min_iso_date() -> None:
     assert _min_iso_date("2026-11-03", "2026-10-01") == "2026-10-01"
     assert _min_iso_date("2026-10-01", "2026-11-03") == "2026-10-01"
     assert _min_iso_date("2026-10-01", "garbage") == "2026-10-01"
+
+
+async def test_search_and_fetch_commands(
+    hass: HomeAssistant,
+    mock_imap: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """The lookback window becomes SINCE and messages are fetched without marking them read."""
+    freezer.move_to("2026-11-20 12:00:00")
+    serve(mock_imap, {7: make_message(DUKE_BODY), 9: make_message("hello")})
+    await setup_entry(hass, mock_config_entry)
+
+    mock_imap.uid_search.assert_called_once_with("SINCE", "21-Oct-2026", charset=None)
+    mock_imap.uid.assert_called_once_with("FETCH", "7,9", "BODY.PEEK[]")
+    mock_imap.logout.assert_called_once()
+    mock_imap.protocol.transport.close.assert_called_once()
+
+
+def test_parse_fetch_response() -> None:
+    lines: list[bytes | bytearray] = [
+        b"1 FETCH (UID 10 BODY[] {5}",
+        bytearray(b"first"),
+        b")",
+        # Flag update with no body.
+        b"2 FETCH (UID 11 FLAGS (\\Seen))",
+        # UID after the body.
+        b"3 FETCH (BODY[] {6}",
+        bytearray(b"second"),
+        b" UID 12)",
+        # A body with no UID can't be used.
+        b"4 FETCH (BODY[] {5}",
+        bytearray(b"third"),
+        b")",
+        b"Fetch completed.",
+    ]
+    assert parse_fetch_response(lines) == [(10, b"first"), (12, b"second")]
+    assert parse_fetch_response([b"Fetch completed."]) == []
+
+
+def test_encode_folder() -> None:
+    assert encode_folder("INBOX") == "INBOX"
+    assert encode_folder("[Gmail]/All Mail") == "[Gmail]/All Mail"
+    assert encode_folder("Bills & Taxes") == "Bills &- Taxes"
+    # The example from RFC 3501, section 5.1.3.
+    assert encode_folder("~peter/mail/\u53f0\u5317/\u65e5\u672c\u8a9e") == (
+        "~peter/mail/&U,BTFw-/&ZeVnLIqe-"
+    )
+
+
+def test_imap_date() -> None:
+    assert imap_date(date(2026, 11, 3)) == "03-Nov-2026"
+    assert imap_date(date(2027, 1, 15)) == "15-Jan-2027"

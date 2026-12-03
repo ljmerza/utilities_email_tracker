@@ -6,7 +6,7 @@ requires-python = ">=3.14.2"
 
 [dependency-groups]
 dev = [
-    "imapclient==4.3.0",
+    "aioimaplib==2.0.3",
     "mail-parser==4.13.0",
     "mypy==2.4.0",
     "pypdf==6.14.2",
@@ -29,5 +29,5 @@ explicit_package_bases = true
 
 # Neither ships a py.typed marker (see quality_scale.yaml, strict-typing).
 [[tool.mypy.overrides]]
-module = ["imapclient", "imapclient.*", "mailparser", "mailparser.*"]
+module = ["aioimaplib", "aioimaplib.*", "mailparser", "mailparser.*"]
 ignore_missing_imports = true

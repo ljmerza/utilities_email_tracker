@@ -108,8 +108,8 @@ The integration creates one sensor per configured account:
 
 Every scan interval (30 minutes unless you change it in the options, anywhere
 from 5 to 1440) the integration logs in over IMAP, opens the configured
-folder read-only, searches for messages from the last `Days old` days,
-downloads them and runs every parser over each one. The whole lookback window
+folder, searches for messages from the last `Days old` days, downloads them
+without touching their read state and runs every parser over each one. The whole lookback window
 is re-read on each poll, so a bill stays on the sensor until its email ages
 out of the window. Nothing is ever marked read, moved or deleted.
 

@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 from datetime import timedelta
-from unittest.mock import MagicMock, patch
+from typing import Any
+from unittest.mock import ANY, MagicMock
 
-from imapclient.exceptions import IMAPClientError, LoginError
+from aioimaplib import AioImapException, Response
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -25,7 +26,7 @@ from custom_components.utilities_email_tracker.const import (
     DOMAIN,
 )
 
-from .conftest import ENTRY_DATA
+from .conftest import ENTRY_DATA, reset_imap
 
 USER_INPUT = {
     CONF_EMAIL: "Bills@Example.com",
@@ -57,61 +58,73 @@ async def test_user_flow_creates_entry(
     assert result["title"] == "Bills@Example.com"
     assert result["data"] == {**USER_INPUT, CONF_EMAIL_FOLDER: "INBOX"}
     assert result["result"].unique_id == "bills@example.com"
+    mock_imap.ssl_cls.assert_called_with(
+        "imap.example.com", 993, timeout=10, ssl_context=ANY
+    )
+    mock_imap.plain_cls.assert_not_called()
     # Once to validate, once when the new entry sets up.
     assert mock_imap.login.call_count == 2
-    mock_imap.login.assert_called_with("Bills@Example.com", "app-password")
-    mock_imap.select_folder.assert_called_with("INBOX", readonly=True)
+    mock_imap.login.assert_called_with('"Bills@Example.com"', "app-password")
+    mock_imap.select.assert_called_with('"INBOX"')
+    assert mock_imap.logout.call_count == 2
 
 
 @pytest.mark.parametrize(
-    ("side_effect", "error"),
+    ("method", "failure", "error"),
     [
-        (LoginError("[AUTHENTICATIONFAILED] Invalid credentials"), "invalid_auth"),
-        (LoginError("[UNAVAILABLE] Temporary authentication failure"), "cannot_connect"),
-        (IMAPClientError("server said no"), "cannot_connect"),
-        (OSError("connection refused"), "cannot_connect"),
-        (RuntimeError("boom"), "unknown"),
+        (
+            "login",
+            {"return_value": Response("NO", [b"[AUTHENTICATIONFAILED] Invalid credentials"])},
+            "invalid_auth",
+        ),
+        (
+            "login",
+            {"return_value": Response("NO", [b"[UNAVAILABLE] Temporary failure"])},
+            "cannot_connect",
+        ),
+        ("login", {"side_effect": AioImapException("command LOGIN illegal")}, "cannot_connect"),
+        ("login", {"side_effect": TimeoutError()}, "cannot_connect"),
+        (
+            "select",
+            {"return_value": Response("NO", [b"[NONEXISTENT] Unknown Mailbox"])},
+            "cannot_connect",
+        ),
+        (
+            "wait_hello_from_server",
+            {"side_effect": ConnectionRefusedError("connection refused")},
+            "cannot_connect",
+        ),
+        ("login", {"side_effect": RuntimeError("boom")}, "unknown"),
     ],
 )
 async def test_user_flow_errors_then_recovers(
     hass: HomeAssistant,
     mock_imap: MagicMock,
-    side_effect: Exception,
+    method: str,
+    failure: dict[str, Any],
     error: str,
 ) -> None:
-    """Login failures show a form error and the user can retry."""
+    """Connection and login failures show a form error and the user can retry."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
-    mock_imap.login.side_effect = side_effect
+    original = getattr(mock_imap, method).side_effect
+    getattr(mock_imap, method).configure_mock(**failure)
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], dict(USER_INPUT)
     )
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": error}
 
-    mock_imap.login.side_effect = None
+    if method == "wait_hello_from_server":
+        mock_imap.wait_hello_from_server.side_effect = original
+    else:
+        reset_imap(mock_imap, method)
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], dict(USER_INPUT)
     )
     await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
-
-
-async def test_user_flow_connection_refused(hass: HomeAssistant) -> None:
-    """A server that can't be reached at all maps to cannot_connect."""
-    with patch(
-        "custom_components.utilities_email_tracker.config_flow.IMAPClient",
-        side_effect=OSError("no route to host"),
-    ):
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": SOURCE_USER}
-        )
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], dict(USER_INPUT)
-        )
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "cannot_connect"}
 
 
 async def test_user_flow_already_configured(
@@ -144,14 +157,14 @@ async def test_reauth_flow(
     assert result["step_id"] == "reauth_confirm"
     assert result["description_placeholders"]["email"] == "Bills@Example.com"
 
-    mock_imap.login.side_effect = LoginError("bad password")
+    mock_imap.login.return_value = Response("NO", [b"LOGIN failed."])
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_PASSWORD: "still-wrong"}
     )
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "invalid_auth"}
 
-    mock_imap.login.side_effect = None
+    reset_imap(mock_imap, "login")
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_PASSWORD: "new-password"}
     )
@@ -161,7 +174,7 @@ async def test_reauth_flow(
     assert result["reason"] == "reauth_successful"
     assert mock_config_entry.data[CONF_PASSWORD] == "new-password"
     assert mock_config_entry.data[CONF_EMAIL] == "Bills@Example.com"
-    mock_imap.login.assert_called_with("Bills@Example.com", "new-password")
+    mock_imap.login.assert_called_with('"Bills@Example.com"', "new-password")
 
 
 async def test_reconfigure_flow(
@@ -180,14 +193,14 @@ async def test_reconfigure_flow(
         CONF_IMAP_PORT: 143,
         CONF_USE_SSL: False,
     }
-    mock_imap.login.side_effect = IMAPClientError("unreachable")
+    mock_imap.login.side_effect = AioImapException("unreachable")
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], new_settings
     )
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "cannot_connect"}
 
-    mock_imap.login.side_effect = None
+    reset_imap(mock_imap, "login")
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], new_settings
     )
@@ -197,6 +210,10 @@ async def test_reconfigure_flow(
     assert result["reason"] == "reconfigure_successful"
     assert mock_config_entry.data == {**ENTRY_DATA, **new_settings}
     assert mock_config_entry.unique_id == "bills@example.com"
+    # Use SSL off means a plain IMAP connection, no TLS.
+    mock_imap.plain_cls.assert_called_with(
+        "outlook.office365.com", 143, timeout=10
+    )
 
 
 async def test_options_flow(
@@ -237,4 +254,4 @@ async def test_options_flow(
     assert mock_config_entry.options == new_options
     assert mock_config_entry.runtime_data.update_interval == timedelta(minutes=15)
     # The reload picked the new folder up.
-    mock_imap.select_folder.assert_called_with("Bills", readonly=True)
+    mock_imap.select.assert_called_with('"Bills"')

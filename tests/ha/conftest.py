@@ -3,8 +3,9 @@ from __future__ import annotations
 
 from collections.abc import Generator
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
+from aioimaplib import NONAUTH, STARTED, Response
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -46,20 +47,74 @@ def mock_config_entry() -> MockConfigEntry:
     )
 
 
+def fetch_response(messages: dict[int, bytes | None]) -> Response:
+    """Build the UID FETCH BODY.PEEK[] response aioimaplib hands back.
+
+    A None message is a FETCH line without a body, like a flag update.
+    """
+    lines: list[bytes | bytearray] = []
+    for seq, (uid, raw) in enumerate(messages.items(), start=1):
+        if raw is None:
+            lines.append(f"{seq} FETCH (UID {uid} FLAGS (\\Seen))".encode())
+            continue
+        lines.append(f"{seq} FETCH (UID {uid} BODY[] {{{len(raw)}}}".encode())
+        lines.append(bytearray(raw))
+        lines.append(b")")
+    lines.append(b"Fetch completed (0.001 + 0.000 secs).")
+    return Response("OK", lines)
+
+
+def search_response(uids: list[int]) -> Response:
+    """Build the UID SEARCH response aioimaplib hands back."""
+    return Response(
+        "OK",
+        [" ".join(map(str, uids)).encode(), b"Search completed (0.001 secs)."],
+    )
+
+
+DEFAULT_RESPONSES: dict[str, Response] = {
+    "login": Response("OK", [b"CAPABILITY IMAP4rev1 IDLE", b"Logged in"]),
+    "select": Response("OK", [b"2 EXISTS", b"[READ-WRITE] Select completed"]),
+    "uid_search": search_response([]),
+    "uid": fetch_response({}),
+    "logout": Response("OK", [b"BYE Logging out", b"Logout completed"]),
+}
+
+
+def reset_imap(client: MagicMock, method: str) -> None:
+    """Put one mocked IMAP command back to answering OK."""
+    getattr(client, method).configure_mock(
+        side_effect=None, return_value=DEFAULT_RESPONSES[method]
+    )
+
+
 @pytest.fixture
 def mock_imap() -> Generator[MagicMock]:
-    """Patch IMAPClient everywhere the integration opens a connection."""
+    """Patch aioimaplib's IMAP4_SSL and IMAP4 with one mocked client.
+
+    The class mocks are on the client as ssl_cls and plain_cls.
+    """
     client = MagicMock()
-    client.search.return_value = []
-    client.fetch.return_value = {}
+    client.protocol.state = STARTED
+    client.protocol.transport = MagicMock()
+
+    async def wait_hello_from_server() -> None:
+        client.protocol.state = NONAUTH
+
+    client.wait_hello_from_server = AsyncMock(side_effect=wait_hello_from_server)
+    for method, response in DEFAULT_RESPONSES.items():
+        setattr(client, method, AsyncMock(return_value=response))
+
     with (
         patch(
-            "custom_components.utilities_email_tracker.coordinator.IMAPClient",
+            "custom_components.utilities_email_tracker.coordinator.IMAP4_SSL",
             return_value=client,
-        ) as coordinator_cls,
+        ) as ssl_cls,
         patch(
-            "custom_components.utilities_email_tracker.config_flow.IMAPClient",
-            new=coordinator_cls,
-        ),
+            "custom_components.utilities_email_tracker.coordinator.IMAP4",
+            return_value=client,
+        ) as plain_cls,
     ):
+        client.ssl_cls = ssl_cls
+        client.plain_cls = plain_cls
         yield client

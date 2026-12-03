@@ -23,7 +23,7 @@ async def test_diagnostics_redacts_account_details(
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """Credentials and anything identifying the account are redacted."""
-    serve(mock_imap, {1: {b"RFC822": make_message(DUKE_BODY)}})
+    serve(mock_imap, {1: make_message(DUKE_BODY)})
     await setup_entry(hass, mock_config_entry)
 
     diagnostics = await get_diagnostics_for_config_entry(

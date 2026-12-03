@@ -5,8 +5,7 @@ from collections.abc import Mapping
 import logging
 from typing import TYPE_CHECKING, Any
 
-from imapclient import IMAPClient
-from imapclient.exceptions import IMAPClientError, LoginError
+from aioimaplib import AioImapException
 
 from homeassistant.config_entries import (
     ConfigFlow,
@@ -35,9 +34,15 @@ from .const import (
     DEFAULT_DAYS_OLD,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_MAX_MESSAGES,
-    IMAP_TIMEOUT,
 )
-from .coordinator import UtilitiesEmailTrackerConfigEntry, is_rejected_login
+from .coordinator import (
+    FolderNotFoundError,
+    ImapCommandError,
+    LoginRejectedError,
+    UtilitiesEmailTrackerConfigEntry,
+    async_connect,
+    async_disconnect,
+)
 
 if TYPE_CHECKING:
     # Home Assistant 2026.10+ validates with probatio and aliases voluptuous
@@ -54,29 +59,20 @@ async def validate_imap_connection(
     hass: HomeAssistant, data: Mapping[str, Any]
 ) -> dict[str, Any]:
     """Validate IMAP connection credentials."""
-
-    def _test_connection() -> bool:
-        """Test IMAP connection (blocking)."""
-        try:
-            server = IMAPClient(
-                data[CONF_IMAP_SERVER],
-                port=data[CONF_IMAP_PORT],
-                use_uid=True,
-                ssl=data[CONF_USE_SSL],
-                timeout=IMAP_TIMEOUT,
-            )
-            server.login(data[CONF_EMAIL], data[CONF_PASSWORD])
-            server.select_folder(data.get(CONF_EMAIL_FOLDER, DEFAULT_FOLDER), readonly=True)
-            server.logout()
-            return True
-        except LoginError as err:
-            if is_rejected_login(err):
-                raise InvalidAuth from err
-            raise CannotConnect from err
-        except (IMAPClientError, OSError) as err:
-            raise CannotConnect from err
-
-    await hass.async_add_executor_job(_test_connection)
+    try:
+        client = await async_connect(
+            data, data.get(CONF_EMAIL_FOLDER, DEFAULT_FOLDER)
+        )
+    except LoginRejectedError as err:
+        raise InvalidAuth from err
+    except (
+        FolderNotFoundError,
+        ImapCommandError,
+        AioImapException,
+        OSError,
+    ) as err:
+        raise CannotConnect from err
+    await async_disconnect(client)
 
     return {"title": data[CONF_EMAIL]}
 

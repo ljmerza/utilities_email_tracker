@@ -1,13 +1,14 @@
 """Data update coordinator for Utilities Email Tracker."""
 from __future__ import annotations
 
+import base64
+from collections.abc import Mapping
 from datetime import date, datetime, timedelta, timezone
 import logging
 import re
 from typing import Any
 
-from imapclient import IMAPClient
-from imapclient.exceptions import IMAPClientAbortError, IMAPClientError, LoginError
+from aioimaplib import IMAP4, IMAP4_SSL, NONAUTH, AioImapException, Response, quoted
 from mailparser import parse_from_bytes
 
 from homeassistant.config_entries import ConfigEntry
@@ -15,6 +16,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util.ssl import client_context
 
 from email.utils import parseaddr
 
@@ -58,6 +60,13 @@ type UtilitiesEmailTrackerConfigEntry = ConfigEntry[UtilitiesEmailTrackerCoordin
 # RFC 5530 response codes that mean "try again later", not "wrong password".
 _TRANSIENT_LOGIN_CODES = frozenset({"UNAVAILABLE", "SERVERBUG", "INUSE", "LIMIT"})
 _RESPONSE_CODE_RE = re.compile(r"\[([A-Z][A-Z0-9-]*)")
+# "12 FETCH (UID 345 BODY[] {2048}" starts each message in a FETCH response.
+_FETCH_START_RE = re.compile(rb"^\d+ FETCH \(")
+_FETCH_UID_RE = re.compile(rb"\bUID (\d+)")
+_MONTHS = (
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+)
 
 
 def folder_issue_id(entry_id: str) -> str:
@@ -65,21 +74,168 @@ def folder_issue_id(entry_id: str) -> str:
     return f"folder_not_found_{entry_id}"
 
 
-def is_rejected_login(err: LoginError) -> bool:
-    """Return True when the server actually rejected the credentials.
+def is_rejected_login(response: Response) -> bool:
+    """Return True when a failed LOGIN means the credentials are wrong.
 
-    imapclient turns every error during LOGIN into a LoginError, including a
-    dropped connection and temporary server-side failures like Gmail's
-    [UNAVAILABLE]. Those should be retried, not sent to reauth.
+    Servers also answer LOGIN with NO for temporary trouble on their side,
+    like Gmail's [UNAVAILABLE]. Those should be retried, not sent to reauth.
+    A connection that drops during LOGIN never gets here, it times out.
     """
-    if isinstance(err.__context__, IMAPClientAbortError):
-        return False
-    match = _RESPONSE_CODE_RE.search(str(err))
+    status = _response_text(response)
+    match = _RESPONSE_CODE_RE.search(status)
     return match is None or match.group(1) not in _TRANSIENT_LOGIN_CODES
+
+
+class LoginRejectedError(Exception):
+    """The mail server rejected the username or password."""
 
 
 class FolderNotFoundError(Exception):
     """The configured mail folder could not be selected."""
+
+
+class ImapCommandError(Exception):
+    """The mail server failed a command for a reason that may clear up."""
+
+
+async def async_connect(config: Mapping[str, Any], folder: str) -> IMAP4:
+    """Connect, log in and select the folder, returning the open client.
+
+    Raises LoginRejectedError, FolderNotFoundError, ImapCommandError, or the
+    AioImapException / OSError (timeouts included) aioimaplib raises.
+    """
+    host = config.get(CONF_IMAP_SERVER, DEFAULT_IMAP_SERVER)
+    port = config.get(CONF_IMAP_PORT, DEFAULT_IMAP_PORT)
+    use_ssl = config.get(CONF_USE_SSL, DEFAULT_USE_SSL)
+    username = str(config[CONF_EMAIL])
+
+    _LOGGER.debug(
+        "Connecting to IMAP %s:%s (SSL=%s) for %s", host, port, use_ssl, username
+    )
+    client: IMAP4
+    if use_ssl:
+        # HA's prebuilt context, so no certificates get loaded in the event loop.
+        client = IMAP4_SSL(
+            host, port, timeout=IMAP_TIMEOUT, ssl_context=client_context()
+        )
+    else:
+        client = IMAP4(host, port, timeout=IMAP_TIMEOUT)
+
+    try:
+        await client.wait_hello_from_server()
+        if client.protocol.state == NONAUTH:
+            response = await client.login(quoted(username), config[CONF_PASSWORD])
+            if response.result != "OK":
+                if is_rejected_login(response):
+                    raise LoginRejectedError(_response_text(response))
+                raise ImapCommandError(f"LOGIN: {_response_text(response)}")
+
+        response = await client.select(quoted(encode_folder(folder)))
+        if response.result != "OK":
+            raise FolderNotFoundError(folder)
+    except Exception:
+        await async_disconnect(client)
+        raise
+    return client
+
+
+async def async_disconnect(client: IMAP4) -> None:
+    """Log out and close the connection, ignoring a server that already left."""
+    try:
+        await client.logout()
+    except (AioImapException, OSError) as err:
+        _LOGGER.debug("IMAP logout failed: %r", err)
+    finally:
+        if (transport := client.protocol.transport) is not None:
+            transport.close()
+
+
+async def async_fetch_messages(
+    client: IMAP4, days_old: int
+) -> list[tuple[int, bytes]]:
+    """Return (uid, raw message) for every message in the selected folder since days_old."""
+    since = date.today() - timedelta(days=days_old)
+    response = await client.uid_search("SINCE", imap_date(since), charset=None)
+    if response.result != "OK":
+        raise ImapCommandError(f"SEARCH: {_response_text(response)}")
+
+    # The untagged "* SEARCH 1 2 3" lines come before the tagged status line.
+    uids = [
+        int(token)
+        for line in response.lines[:-1]
+        for token in bytes(line).split()
+        if token.isdigit()
+    ]
+    _LOGGER.debug("Found %s messages since %s", len(uids), since)
+    if not uids:
+        return []
+
+    # BODY.PEEK leaves the \Seen flag alone, so nothing gets marked read.
+    response = await client.uid("FETCH", ",".join(map(str, uids)), "BODY.PEEK[]")
+    if response.result != "OK":
+        raise ImapCommandError(f"FETCH: {_response_text(response)}")
+    return parse_fetch_response(response.lines)
+
+
+def parse_fetch_response(lines: list[bytes | bytearray]) -> list[tuple[int, bytes]]:
+    """Pull (uid, raw message) pairs out of a UID FETCH ... BODY.PEEK[] response.
+
+    aioimaplib returns each message as a "N FETCH (UID u BODY[] {size}" line,
+    the literal as a bytearray, then the closing ")" line. Servers may put UID
+    after the body instead, and may send FETCH lines without a body (flag
+    updates), which are skipped.
+    """
+    messages: list[tuple[int, bytes]] = []
+    uid: int | None = None
+    raw: bytes | None = None
+
+    for line in lines:
+        if isinstance(line, bytearray):
+            raw = bytes(line)
+            continue
+        if _FETCH_START_RE.match(line):
+            if uid is not None and raw is not None:
+                messages.append((uid, raw))
+            uid, raw = None, None
+        if uid is None and (match := _FETCH_UID_RE.search(line)):
+            uid = int(match.group(1))
+
+    if uid is not None and raw is not None:
+        messages.append((uid, raw))
+    return messages
+
+
+def encode_folder(name: str) -> str:
+    """Encode a folder name in IMAP's modified UTF-7 (RFC 3501, 5.1.3)."""
+    encoded: list[str] = []
+    pending: list[str] = []
+
+    def flush() -> None:
+        if pending:
+            utf16 = "".join(pending).encode("utf-16-be")
+            chunk = base64.b64encode(utf16).decode("ascii").rstrip("=")
+            encoded.append(f"&{chunk.replace('/', ',')}-")
+            pending.clear()
+
+    for char in name:
+        if 0x20 <= ord(char) <= 0x7E:
+            flush()
+            encoded.append("&-" if char == "&" else char)
+        else:
+            pending.append(char)
+    flush()
+    return "".join(encoded)
+
+
+def imap_date(value: date) -> str:
+    """Format a date for SEARCH SINCE without depending on the locale."""
+    return f"{value.day:02d}-{_MONTHS[value.month - 1]}-{value.year}"
+
+
+def _response_text(response: Response) -> str:
+    """Return the status text of a tagged response, like "[UNAVAILABLE] Try later"."""
+    lines = [line for line in response.lines if isinstance(line, bytes)]
+    return lines[-1].decode(errors="replace") if lines else ""
 
 
 class UtilitiesEmailTrackerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -111,14 +267,10 @@ class UtilitiesEmailTrackerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         email = str(self.config.get(CONF_EMAIL))
         folder = str(self.options.get(CONF_EMAIL_FOLDER, DEFAULT_FOLDER))
         try:
-            emails = await self.hass.async_add_executor_job(self._fetch_emails)
-        except LoginError as err:
-            if not is_rejected_login(err):
-                _LOGGER.debug("IMAP login for %s failed temporarily: %s", email, err)
-                raise UpdateFailed(
-                    translation_domain=DOMAIN,
-                    translation_key="cannot_connect",
-                ) from err
+            messages = await self._async_fetch_messages()
+            # Parsing MIME and reading PDFs is CPU work, keep it off the loop.
+            emails = await self.hass.async_add_executor_job(parse_messages, messages)
+        except LoginRejectedError as err:
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN,
                 translation_key="invalid_auth",
@@ -139,8 +291,8 @@ class UtilitiesEmailTrackerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 translation_key="folder_not_found",
                 translation_placeholders={"folder": folder},
             ) from err
-        except (IMAPClientError, OSError) as err:
-            _LOGGER.debug("IMAP error for %s: %s", email, err)
+        except (ImapCommandError, AioImapException, OSError) as err:
+            _LOGGER.debug("IMAP error for %s: %r", email, err)
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="cannot_connect",
@@ -168,100 +320,19 @@ class UtilitiesEmailTrackerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             .isoformat(),
         }
 
-    def _fetch_emails(self) -> list[dict[str, Any]]:
-        """Fetch raw email payloads from the IMAP server."""
-        server_host = self.config.get(CONF_IMAP_SERVER, DEFAULT_IMAP_SERVER)
-        server_port = self.config.get(CONF_IMAP_PORT, DEFAULT_IMAP_PORT)
-        use_ssl = self.config.get(CONF_USE_SSL, DEFAULT_USE_SSL)
-        username = self.config[CONF_EMAIL]
-        password = self.config[CONF_PASSWORD]
-        folder = self.options.get(CONF_EMAIL_FOLDER, DEFAULT_FOLDER)
-        days_old = self.options.get(
-            CONF_DAYS_OLD, self.config.get(CONF_DAYS_OLD, DEFAULT_DAYS_OLD)
-        )
-
-        search_date = date.today() - timedelta(days=days_old)
-        search_flag = ["SINCE", search_date]
-
-        _LOGGER.debug(
-            "Connecting to IMAP %s:%s (SSL=%s) for %s",
-            server_host,
-            server_port,
-            use_ssl,
-            username,
-        )
-
-        server = IMAPClient(
-            server_host,
-            port=server_port,
-            use_uid=True,
-            ssl=use_ssl,
-            timeout=IMAP_TIMEOUT,
-        )
-
-        try:
-            server.login(username, password)
-            try:
-                server.select_folder(folder, readonly=True)
-            except IMAPClientAbortError:
-                raise
-            except IMAPClientError as err:
-                raise FolderNotFoundError(folder) from err
-            message_ids = server.search(search_flag)
-
-            _LOGGER.debug(
-                "Found %s messages in %s since %s",
-                len(message_ids),
-                folder,
-                search_date,
+    async def _async_fetch_messages(self) -> list[tuple[int, bytes]]:
+        """Download the raw messages in the lookback window."""
+        folder = str(self.options.get(CONF_EMAIL_FOLDER, DEFAULT_FOLDER))
+        days_old = int(
+            self.options.get(
+                CONF_DAYS_OLD, self.config.get(CONF_DAYS_OLD, DEFAULT_DAYS_OLD)
             )
-
-            emails: list[dict[str, Any]] = []
-            if not message_ids:
-                return emails
-
-            response = server.fetch(message_ids, ["RFC822"])
-            for uid, data in response.items():
-                raw = data.get(b"RFC822")
-                if raw is None:
-                    continue
-
-                try:
-                    mail = parse_from_bytes(raw)
-                except Exception as err:  # pragma: no cover - defensive
-                    _LOGGER.debug("Failed to parse message %s: %s", uid, err)
-                    continue
-
-                from_display, from_address = _parse_from(mail.from_)
-
-                body = mail.body or ""
-                if hasattr(mail, "text_html") and mail.text_html:
-                    body = "\n".join(mail.text_html)
-                elif hasattr(mail, "text_plain") and mail.text_plain and not body:
-                    body = "\n".join(mail.text_plain)
-
-                attachment_text = extract_pdf_texts(getattr(mail, "attachments", None))
-                if attachment_text:
-                    body = f"{body}\n\n{attachment_text}".strip()
-
-                emails.append(
-                    {
-                        "uid": uid,
-                        "message_id": getattr(mail, "message_id", None),
-                        EMAIL_ATTR_FROM: from_display,
-                        EMAIL_ATTR_ADDRESS: from_address,
-                        EMAIL_ATTR_SUBJECT: mail.subject,
-                        EMAIL_ATTR_BODY: body,
-                        EMAIL_ATTR_DATE: _format_date(mail.date),
-                    }
-                )
-
-            return emails
+        )
+        client = await async_connect(self.config, folder)
+        try:
+            return await async_fetch_messages(client, days_old)
         finally:
-            try:
-                server.logout()
-            except Exception:  # pragma: no cover - best effort cleanup
-                pass
+            await async_disconnect(client)
 
     def _limit_bills(self, bills: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Limit the number of tracked bills to configured maximum."""
@@ -318,6 +389,42 @@ class UtilitiesEmailTrackerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "overdue_count": overdue,
         }
         return summary
+
+
+def parse_messages(messages: list[tuple[int, bytes]]) -> list[dict[str, Any]]:
+    """Turn raw RFC822 messages into the email dicts the parsers read."""
+    emails: list[dict[str, Any]] = []
+    for uid, raw in messages:
+        try:
+            mail = parse_from_bytes(raw)
+        except Exception as err:  # pragma: no cover - defensive
+            _LOGGER.debug("Failed to parse message %s: %s", uid, err)
+            continue
+
+        from_display, from_address = _parse_from(mail.from_)
+
+        body = mail.body or ""
+        if hasattr(mail, "text_html") and mail.text_html:
+            body = "\n".join(mail.text_html)
+        elif hasattr(mail, "text_plain") and mail.text_plain and not body:
+            body = "\n".join(mail.text_plain)
+
+        attachment_text = extract_pdf_texts(getattr(mail, "attachments", None))
+        if attachment_text:
+            body = f"{body}\n\n{attachment_text}".strip()
+
+        emails.append(
+            {
+                "uid": uid,
+                "message_id": getattr(mail, "message_id", None),
+                EMAIL_ATTR_FROM: from_display,
+                EMAIL_ATTR_ADDRESS: from_address,
+                EMAIL_ATTR_SUBJECT: mail.subject,
+                EMAIL_ATTR_BODY: body,
+                EMAIL_ATTR_DATE: _format_date(mail.date),
+            }
+        )
+    return emails
 
 
 def _parse_from(from_list: Any) -> tuple[str | None, str | None]:
