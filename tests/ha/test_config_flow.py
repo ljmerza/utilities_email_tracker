@@ -56,7 +56,11 @@ async def test_user_flow_creates_entry(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "Bills@Example.com"
-    assert result["data"] == {**USER_INPUT, CONF_EMAIL_FOLDER: "INBOX"}
+    # Only what's needed to connect goes in data, days old is an option.
+    data = dict(USER_INPUT)
+    days_old = data.pop(CONF_DAYS_OLD)
+    assert result["data"] == data
+    assert result["options"] == {CONF_DAYS_OLD: days_old}
     assert result["result"].unique_id == "bills@example.com"
     mock_imap.ssl_cls.assert_called_with(
         "imap.example.com", 993, timeout=10, ssl_context=ANY
@@ -180,6 +184,40 @@ async def test_reauth_flow(
     assert mock_config_entry.data[CONF_PASSWORD] == "new-password"
     assert mock_config_entry.data[CONF_EMAIL] == "Bills@Example.com"
     mock_imap.login.assert_called_with('"Bills@Example.com"', "new-password")
+
+
+@pytest.mark.parametrize("source", ["reauth", "reconfigure"])
+async def test_flows_test_the_polled_folder(
+    hass: HomeAssistant, mock_imap: MagicMock, source: str
+) -> None:
+    """Reauth and reconfigure open the folder from the options, not data."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="bills@example.com",
+        data=dict(ENTRY_DATA),
+        options={CONF_EMAIL_FOLDER: "Bills"},
+    )
+    entry.add_to_hass(hass)
+    if source == "reauth":
+        result = await entry.start_reauth_flow(hass)
+        user_input: dict[str, Any] = {CONF_PASSWORD: "new-password"}
+    else:
+        result = await entry.start_reconfigure_flow(hass)
+        user_input = {
+            CONF_IMAP_SERVER: "imap.example.com",
+            CONF_IMAP_PORT: 993,
+            CONF_USE_SSL: True,
+        }
+
+    mock_imap.examine.return_value = Response(
+        "NO", [b"[NONEXISTENT] Unknown Mailbox: Bills"]
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "cannot_connect"}
+    mock_imap.examine.assert_called_with('"Bills"')
 
 
 async def test_reconfigure_flow(

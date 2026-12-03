@@ -56,13 +56,11 @@ _LOGGER = logging.getLogger(__name__)
 
 
 async def validate_imap_connection(
-    hass: HomeAssistant, data: Mapping[str, Any]
+    hass: HomeAssistant, data: Mapping[str, Any], folder: str = DEFAULT_FOLDER
 ) -> dict[str, Any]:
-    """Validate IMAP connection credentials."""
+    """Validate IMAP connection credentials against the folder that gets polled."""
     try:
-        client = await async_connect(
-            data, data.get(CONF_EMAIL_FOLDER, DEFAULT_FOLDER)
-        )
+        client = await async_connect(data, folder)
     except LoginRejectedError as err:
         raise InvalidAuth from err
     except (
@@ -78,12 +76,12 @@ async def validate_imap_connection(
 
 
 async def _async_validate(
-    hass: HomeAssistant, data: Mapping[str, Any]
+    hass: HomeAssistant, data: Mapping[str, Any], folder: str = DEFAULT_FOLDER
 ) -> tuple[dict[str, str], dict[str, Any] | None]:
     """Run the connection test and map failures to form errors."""
     errors: dict[str, str] = {}
     try:
-        info = await validate_imap_connection(hass, data)
+        info = await validate_imap_connection(hass, data, folder)
     except CannotConnect:
         errors["base"] = "cannot_connect"
     except InvalidAuth:
@@ -94,6 +92,11 @@ async def _async_validate(
     else:
         return errors, info
     return errors, None
+
+
+def _polled_folder(entry: UtilitiesEmailTrackerConfigEntry) -> str:
+    """Return the folder the coordinator polls for this entry."""
+    return str(entry.options.get(CONF_EMAIL_FOLDER, DEFAULT_FOLDER))
 
 
 class UtilitiesEmailTrackerConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -114,12 +117,17 @@ class UtilitiesEmailTrackerConfigFlow(ConfigFlow, domain=DOMAIN):
             user_input.setdefault(CONF_IMAP_SERVER, DEFAULT_IMAP_SERVER)
             user_input.setdefault(CONF_IMAP_PORT, DEFAULT_IMAP_PORT)
             user_input.setdefault(CONF_USE_SSL, DEFAULT_USE_SSL)
-            user_input.setdefault(CONF_EMAIL_FOLDER, DEFAULT_FOLDER)
-            user_input.setdefault(CONF_DAYS_OLD, DEFAULT_DAYS_OLD)
+            # Days old isn't needed to connect, so it goes in the options with
+            # the folder. Older entries have both in data, which still works.
+            days_old = user_input.pop(CONF_DAYS_OLD, DEFAULT_DAYS_OLD)
 
             errors, info = await _async_validate(self.hass, user_input)
             if info is not None:
-                return self.async_create_entry(title=info["title"], data=user_input)
+                return self.async_create_entry(
+                    title=info["title"],
+                    data=user_input,
+                    options={CONF_DAYS_OLD: days_old},
+                )
 
         data_schema = vol.Schema(
             {
@@ -159,7 +167,9 @@ class UtilitiesEmailTrackerConfigFlow(ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             data = {**entry.data, CONF_PASSWORD: user_input[CONF_PASSWORD]}
-            errors, info = await _async_validate(self.hass, data)
+            errors, info = await _async_validate(
+                self.hass, data, _polled_folder(entry)
+            )
             if info is not None:
                 return self.async_update_reload_and_abort(
                     entry, data_updates={CONF_PASSWORD: user_input[CONF_PASSWORD]}
@@ -181,7 +191,9 @@ class UtilitiesEmailTrackerConfigFlow(ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             data = {**entry.data, **user_input}
-            errors, info = await _async_validate(self.hass, data)
+            errors, info = await _async_validate(
+                self.hass, data, _polled_folder(entry)
+            )
             if info is not None:
                 return self.async_update_reload_and_abort(
                     entry, data_updates=user_input

@@ -16,7 +16,14 @@ rules:
   brands: done
   common-modules: done
   config-flow-test-coverage: done
-  config-flow: done
+  config-flow:
+    status: done
+    comment: >
+      Data holds only what's needed to connect (address, password, server,
+      port, SSL). Days old, Folder, Scan interval and Max messages are
+      options. The setup form still asks for Days old and stores it in the
+      options. Entries made before this keep days_old and folder in data,
+      which is only read as a fallback for days_old.
   dependency-transparency:
     status: todo
     comment: >
