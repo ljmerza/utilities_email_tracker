@@ -1,0 +1,13 @@
+# CI test dependencies for the oldest supported Home Assistant (hacs.json: 2025.8.0),
+# run on its Python (3.13). The latest Home Assistant is tested from the pyproject.toml
+# dev group instead. pytest-homeassistant-custom-component 0.13.269 pins
+# homeassistant==2025.8.0, pytest, pytest-asyncio and freezegun itself.
+pytest-homeassistant-custom-component==0.13.269
+# 2025.8.0 doesn't constrain pycares, and pycares 5 breaks its aiodns 3.5.0. Core
+# later pinned 4.11.0 for that aiodns (home-assistant/core#158695).
+pycares==4.11.0
+# The manifest requirements (the test hass runs with skip_pip). aioimaplib is the
+# version Home Assistant 2025.8.0 ships; the others must equal the manifest.
+aioimaplib==2.0.1
+mail-parser==4.13.0
+pypdf==6.14.2

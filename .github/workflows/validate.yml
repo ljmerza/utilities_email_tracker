@@ -27,13 +27,26 @@ jobs:
         uses: home-assistant/actions/hassfest@master
 
   tests:
-    name: Tests
+    name: Tests (HA ${{ matrix.ha }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Oldest supported Home Assistant (hacs.json) on its Python, and the
+          # latest one from the pyproject.toml dev group.
+          - ha: "2025.8"
+            python: "3.13"
+            requirements: requirements_test_min.txt
+          - ha: "2026.12"
+            python: "3.14"
+            requirements: ""
     steps:
       - uses: actions/checkout@v4
       - uses: ljmerza/misc-actions/actions/python-test@v2.1.0
         with:
-          python-version: "3.14"
+          python-version: ${{ matrix.python }}
+          requirements-file: ${{ matrix.requirements }}
 
   mypy:
     name: Mypy (strict)

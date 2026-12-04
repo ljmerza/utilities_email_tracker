@@ -83,10 +83,18 @@ electricity + water). Convention, modeled by `parsers/ewa_bahrain.py`:
 
 - `uv sync --group dev && uv run pytest tests/` (deps in `pyproject.toml`
   dev group + `uv.lock`; the project is `package = false`).
-- The dev group installs Home Assistant through
-  `pytest-homeassistant-custom-component`, so `tests/ha/` (config flow, setup,
-  diagnostics) runs against the real package. The conftest stub above only
-  kicks in when Home Assistant isn't installed, and `tests/ha/` is skipped then.
+- The dev group installs the latest Home Assistant through core's
+  `pytest-homeassistant` (version equals HA), so `tests/ha/` (config flow,
+  setup, diagnostics) runs against the real package. The conftest stub above
+  only kicks in when Home Assistant isn't installed, and `tests/ha/` is
+  skipped then.
+- `requirements_test_min.txt` tests the `hacs.json` minimum on Python 3.13
+  with `pytest-homeassistant-custom-component` (`uv venv -p 3.13 /tmp/uet-min
+  && uv pip install --python /tmp/uet-min/bin/python -r
+  requirements_test_min.txt && /tmp/uet-min/bin/pytest`, outside the repo so
+  the dev `.venv` survives). Its manifest pins must match the manifest too. Test
+  helpers come from `tests/ha/common.py`, which imports from whichever of the
+  two plugins is installed; never install both.
 - `uv run mypy` checks the integration with `--strict` (config in
   `pyproject.toml`); CI runs it too.
 - Rule-by-rule quality scale status lives in
@@ -96,7 +104,8 @@ electricity + water). Convention, modeled by `parsers/ewa_bahrain.py`:
   commit binary PDFs or real customer data (bills contain names/addresses;
   redact everything).
 - CI: `.github/workflows/validate.yml` — HACS action, hassfest, and
-  `ljmerza/misc-actions/actions/python-test@v2.1.0` (uv-based). The repo is
+  `ljmerza/misc-actions/actions/python-test@v2.1.0` (uv-based, a minimum and
+  latest HA matrix). The repo is
   not ruff-clean, so don't switch to the misc-actions reusable workflow that
   forces ruff.
 
@@ -106,6 +115,6 @@ electricity + water). Convention, modeled by `parsers/ewa_bahrain.py`:
   libraries Home Assistant ships in `requirements_all.txt`. aioimaplib is
   one, so it's a `>=` floor no higher than the version on the `hacs.json`
   minimum (hassfest rejects an `==` there). Keep the `pyproject.toml` dev
-  group in sync with the manifest.
+  group and `requirements_test_min.txt` in sync with the manifest.
 - Version bumps are separate commits; the release workflow requires the git
   tag to equal the manifest version.

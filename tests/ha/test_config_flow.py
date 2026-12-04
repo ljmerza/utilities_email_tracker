@@ -7,7 +7,6 @@ from unittest.mock import ANY, MagicMock
 
 from aioimaplib import AioImapException, Response
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import HomeAssistant
@@ -26,6 +25,7 @@ from custom_components.utilities_email_tracker.const import (
     DOMAIN,
 )
 
+from .common import MockConfigEntry
 from .conftest import ENTRY_DATA, reset_imap
 
 USER_INPUT = {

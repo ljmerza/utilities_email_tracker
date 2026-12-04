@@ -3,15 +3,14 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
-from pytest_homeassistant_custom_component.common import MockConfigEntry
-from pytest_homeassistant_custom_component.components.diagnostics import (
-    get_diagnostics_for_config_entry,
-)
-from pytest_homeassistant_custom_component.typing import ClientSessionGenerator
-
 from homeassistant.core import HomeAssistant
 
 from ..test_parsers import PSNC_BODY, RALEIGH_BODY
+from .common import (
+    ClientSessionGenerator,
+    MockConfigEntry,
+    get_diagnostics_for_config_entry,
+)
 from .test_init import DUKE_BODY, make_message, serve, setup_entry
 
 REDACTED = "**REDACTED**"
