@@ -9,7 +9,7 @@ dev = [
     "aioimaplib>=2.0.1",
     "mail-parser==4.13.0",
     "mypy==2.4.1",
-    "pypdf==6.14.2",
+    "pypdf==7.2.0",
     "pytest-homeassistant==2026.12.0",
 ]
 
