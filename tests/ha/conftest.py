@@ -7,7 +7,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from aioimaplib import NONAUTH, STARTED, Response
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.utilities_email_tracker.const import (
     CONF_DAYS_OLD,
@@ -19,6 +18,8 @@ from custom_components.utilities_email_tracker.const import (
     CONF_USE_SSL,
     DOMAIN,
 )
+
+from .common import MockConfigEntry
 
 ENTRY_DATA: dict[str, Any] = {
     CONF_EMAIL: "Bills@Example.com",

@@ -9,7 +9,6 @@ from unittest.mock import MagicMock, patch
 from aioimaplib import AUTH, AioImapException, Response
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE
@@ -40,6 +39,7 @@ from custom_components.utilities_email_tracker.coordinator import (
 )
 
 from ..pdf_fixtures import make_pdf_bytes
+from .common import MockConfigEntry
 from .conftest import fetch_response, reset_imap, search_response
 
 ENTITY_ID = "sensor.bills_example_com_utility_bills"

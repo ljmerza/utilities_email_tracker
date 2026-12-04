@@ -40,8 +40,8 @@ rules:
       for the same library. mail-parser 4.13.0 (Apache-2.0, tag 4.13.0) is
       uploaded by the "Publish to PyPI" step of main.yml on the tag push (run
       46764794622, finished a few seconds after the files landed on PyPI),
-      with a token, so there are no PyPI attestations. pypdf 6.14.2
-      (BSD-3-Clause, tag 6.14.2) has PyPI provenance from py-pdf/pypdf's
+      with a token, so there are no PyPI attestations. pypdf 7.2.0
+      (BSD-3-Clause, tag 7.2.0) has PyPI provenance from py-pdf/pypdf's
       publish-to-pypi.yaml for both files. Done once aioimaplib publishes from
       CI.
   docs-actions:
